@@ -176,7 +176,7 @@ fn modifier_bit(key: Usage) -> Option<u64> {
 }
 
 /// Watches all input until the process ends. Must own its thread.
-pub fn capture(router: Arc<Mutex<Router>>) -> Result<()> {
+pub fn capture(router: Arc<Mutex<Router>>, ready: impl FnOnce()) -> Result<()> {
     static TAP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
     use CGEventType::*;
 
@@ -224,6 +224,7 @@ pub fn capture(router: Arc<Mutex<Router>>) -> Result<()> {
     let source = tap.mach_port().create_runloop_source(0).ok().context("could not watch the event tap")?;
     CFRunLoop::get_current().add_source(&source, unsafe { kCFRunLoopCommonModes });
     tap.enable();
+    ready();
     CFRunLoop::run_current();
     Ok(())
 }
@@ -493,19 +494,33 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::thread;
 
+    fn wait_until_idle() {
+        unsafe extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+        }
+        const ANY_INPUT: u32 = !0;
+        let give_up = Instant::now() + Duration::from_secs(45);
+        while unsafe { CGEventSourceSecondsSinceLastEventType(1, ANY_INPUT) } < 2.0 {
+            assert!(Instant::now() < give_up, "this Mac is in use; run the test when it is idle");
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// Uses the real macOS input system for about a second, so it is opt-in:
     /// `cargo test -p abrakeydabra -- --ignored`. It presses only F13-F20 and
-    /// nudges the pointer, so it cannot type into whatever app is open.
+    /// nudges the pointer, so it cannot type into whatever app is open. While it
+    /// runs, real key presses are captured too, so it first waits for a pause.
     #[test]
     #[ignore = "injects real input; needs Accessibility permission"]
     fn real_event_tap_and_injection() {
         prepare().unwrap();
+        wait_until_idle();
         let hotkey = Hotkey::parse("ctrl+alt+f19").unwrap();
         let router = Arc::new(Mutex::new(Router::new(Box::new(Local::default()), hotkey)));
         let (tx, rx) = channel();
         router.lock().unwrap().connected(tx);
         let r = router.clone();
-        thread::spawn(move || capture(r).unwrap());
+        thread::spawn(move || capture(r, || {}).unwrap());
         let settle = || thread::sleep(Duration::from_millis(150));
         settle();
 
@@ -533,7 +548,7 @@ mod tests {
 
         hotkey_press();
         assert!(router.lock().unwrap().is_controlling(), "hotkey was not seen");
-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![Message::Enter]);
+        assert_eq!(rx.try_iter().next(), Some(Message::Enter));
 
         // Captured keys and scrolling reach the queue.
         press(0x6D, true, 0); // F18
@@ -542,17 +557,19 @@ mod tests {
             .unwrap()
             .post(CGEventTapLocation::HID);
         settle();
-        assert_eq!(
-            rx.try_iter().filter(|m| !matches!(m, Message::Motion { .. })).collect::<Vec<_>>(),
-            vec![Message::Keys(vec![0x6D]), Message::Keys(vec![]), Message::Scroll { dx: -6.0, dy: 15.0 }]
-        );
+        // Someone may still touch the keyboard, so look only for our own input.
+        let has = |m: &Message, key| matches!(m, Message::Keys(keys) if keys.contains(&key));
+        let seen: Vec<_> = rx.try_iter().collect();
+        assert!(seen.iter().any(|m| has(m, 0x6D)), "key press not captured: {seen:?}");
+        assert!(!has(seen.iter().rfind(|m| matches!(m, Message::Keys(_))).unwrap(), 0x6D), "release not captured");
+        assert!(seen.contains(&Message::Scroll { dx: -6.0, dy: 15.0 }), "scroll not captured: {seen:?}");
 
         // Our own injected events pass through untouched instead of echoing.
         let mut input = Input::new().unwrap();
         input.key(0x6C, true, false); // F17
         input.key(0x6C, false, false);
         settle();
-        assert!(!rx.try_iter().any(|m| matches!(m, Message::Keys(_))), "injected key was captured again");
+        assert!(!rx.try_iter().any(|m| has(&m, 0x6C)), "injected key was captured again");
 
         hotkey_press();
         assert!(!router.lock().unwrap().is_controlling());

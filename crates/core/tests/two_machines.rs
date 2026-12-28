@@ -5,7 +5,7 @@ use abrakeydabra_core::keys::*;
 use abrakeydabra_core::protocol::Os;
 use abrakeydabra_core::router::{LocalMachine, Router, Verdict};
 use abrakeydabra_core::secure::{Identity, Role, connect};
-use abrakeydabra_core::session::{self, run_injector, tune};
+use abrakeydabra_core::session::{self, Command, Feel, run_injector, tune};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -77,12 +77,13 @@ fn machine(os: Os, role: Role, stream: TcpStream, me: Identity, peer: [u8; 32]) 
         Arc::new(Mutex::new(Router::new(Box::new(FakeOs(log.clone())), Hotkey::parse("ctrl+alt+space").unwrap())));
     let (tx, rx) = channel();
     let applier = Applier::new(FakeOs(log.clone()));
-    thread::spawn(move || run_injector(applier, os, true, rx));
+    thread::spawn(move || run_injector(applier, os, rx));
+    tx.send(Command::Feel(Feel { swap_ctrl_cmd: true, pointer_speed: 1.0, scroll_speed: 1.0 })).unwrap();
     let r = router.clone();
     thread::spawn(move || {
         tune(&stream).unwrap();
         let (reader, writer) = connect(stream, role, &me, &peer).unwrap();
-        let _ = session::run(reader, writer, os, "test", &r, &tx);
+        let _ = session::run(reader, writer, os, "test", &r, &tx, |_| {});
     });
     Machine { router, log }
 }

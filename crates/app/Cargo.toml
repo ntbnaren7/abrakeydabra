@@ -3,10 +3,6 @@ name = "abrakeydabra"
 version.workspace = true
 edition.workspace = true
 
-[[bin]]
-name = "abra"
-path = "src/main.rs"
-
 [dependencies]
 abrakeydabra-core = { path = "../core" }
 anyhow = "1"

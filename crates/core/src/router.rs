@@ -50,6 +50,7 @@ pub struct Router {
     /// What the peer believes I am holding.
     sent_keys: KeySet,
     sent_buttons: u8,
+    changed: Box<dyn Fn() + Send>,
 }
 
 impl Router {
@@ -64,6 +65,25 @@ impl Router {
             buttons: [None; 8],
             sent_keys: KeySet::default(),
             sent_buttons: 0,
+            changed: Box::new(|| {}),
+        }
+    }
+
+    /// Call `f` whenever control moves, so a front end can redraw. It runs
+    /// inside the input hook with the router locked: it may only post a note
+    /// to another thread.
+    pub fn on_change(&mut self, f: impl Fn() + Send + 'static) {
+        self.changed = Box::new(f);
+    }
+
+    pub fn set_hotkey(&mut self, hotkey: Hotkey) {
+        self.hotkey = hotkey;
+    }
+
+    /// Same as pressing the hotkey, for a menu item.
+    pub fn switch(&mut self) {
+        if self.link.is_some() {
+            self.toggle();
         }
     }
 
@@ -164,6 +184,7 @@ impl Router {
         self.stop_controlling();
         self.link = None;
         self.controlled = false;
+        (self.changed)();
     }
 
     /// The peer took control of this machine. If I was controlling the peer,
@@ -172,10 +193,12 @@ impl Router {
     pub fn peer_entered(&mut self) {
         self.stop_controlling();
         self.controlled = true;
+        (self.changed)();
     }
 
     pub fn peer_left(&mut self) {
         self.controlled = false;
+        (self.changed)();
     }
 
     // ---- switching ----
@@ -187,6 +210,7 @@ impl Router {
             self.controlling = true;
             self.local.park_pointer();
             self.send(Message::Enter);
+            (self.changed)();
             log::info!("keyboard and pointer -> other machine");
         }
     }
@@ -200,6 +224,7 @@ impl Router {
         self.sent_buttons = 0;
         self.send(Message::Leave);
         self.local.unpark_pointer();
+        (self.changed)();
         log::info!("keyboard and pointer -> this machine");
     }
 
@@ -369,6 +394,23 @@ mod tests {
         r.key(L_CTRL, true);
         r.key(L_ALT, true);
         assert_eq!(r.key(SPACE, true), Verdict::Pass);
+        assert!(!r.router.is_controlling());
+    }
+
+    #[test]
+    fn menu_switch_and_notifications() {
+        let mut r = Rig::new();
+        let count = Arc::new(Mutex::new(0));
+        let c = count.clone();
+        r.router.on_change(move || *c.lock().unwrap() += 1);
+        r.router.switch();
+        assert!(r.router.is_controlling());
+        r.router.set_hotkey(Hotkey::parse("f19").unwrap());
+        r.key(0x6E, true);
+        assert!(!r.router.is_controlling());
+        assert_eq!(*count.lock().unwrap(), 2);
+        r.router.disconnected();
+        r.router.switch();
         assert!(!r.router.is_controlling());
     }
 

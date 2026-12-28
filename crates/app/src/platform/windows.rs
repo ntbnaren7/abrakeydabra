@@ -86,10 +86,8 @@ static ROUTER: OnceLock<Arc<Mutex<Router>>> = OnceLock::new();
 
 /// Watches all input until the process ends. Windows delivers hook calls to
 /// the thread that installed them, but only while it is pumping messages.
-pub fn capture(router: Arc<Mutex<Router>>) -> Result<()> {
-    if ROUTER.set(router).is_err() {
-        bail!("input is already being captured");
-    }
+pub fn capture(router: Arc<Mutex<Router>>, ready: impl FnOnce()) -> Result<()> {
+    let _ = ROUTER.set(router); // already set when this is a retry
     unsafe {
         let module = GetModuleHandleW(null());
         for (kind, hook) in
@@ -99,6 +97,7 @@ pub fn capture(router: Arc<Mutex<Router>>) -> Result<()> {
                 bail!("could not install input hook: {}", std::io::Error::last_os_error());
             }
         }
+        ready();
         let mut msg = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {}
     }

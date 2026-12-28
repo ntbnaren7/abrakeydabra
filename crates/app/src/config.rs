@@ -50,8 +50,13 @@ pub fn dir() -> Result<PathBuf> {
     Ok(PathBuf::from(std::env::var_os(var).with_context(|| format!("{var} is not set"))?).join(rest))
 }
 
-fn file() -> Result<PathBuf> {
+pub fn file() -> Result<PathBuf> {
     Ok(dir()?.join("config.toml"))
+}
+
+/// What the menu bar or tray app did since it last started.
+pub fn log_file() -> Result<PathBuf> {
+    Ok(dir()?.join("abra.log"))
 }
 
 impl Config {

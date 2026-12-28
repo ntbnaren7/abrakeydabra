@@ -32,7 +32,16 @@ pub fn tune(stream: &TcpStream) -> Result<()> {
     Ok(())
 }
 
+/// Preferences that apply to input arriving on this machine.
+#[derive(Clone, Copy)]
+pub struct Feel {
+    pub swap_ctrl_cmd: bool,
+    pub pointer_speed: f64,
+    pub scroll_speed: f64,
+}
+
 pub enum Command {
+    Feel(Feel),
     /// A session started with a peer running this OS.
     Peer(Os),
     Input(Message),
@@ -40,18 +49,25 @@ pub enum Command {
 }
 
 /// Owns the `Applier`. Runs for the life of the program.
-pub fn run_injector<I: Injector>(mut applier: Applier<I>, me: Os, swap_setting: bool, commands: Receiver<Command>) {
+pub fn run_injector<I: Injector>(mut applier: Applier<I>, me: Os, commands: Receiver<Command>) {
+    let (mut swap, mut peer) = (false, me);
     loop {
         let wait =
             applier.next_repeat().map_or(Duration::from_secs(3600), |at| at.saturating_duration_since(Instant::now()));
         match commands.recv_timeout(wait) {
-            // Ctrl and Cmd only trade places between a Mac and a PC.
-            Ok(Command::Peer(os)) => applier.swap_ctrl_cmd = swap_setting && os != me,
+            Ok(Command::Peer(os)) => peer = os,
+            Ok(Command::Feel(feel)) => {
+                swap = feel.swap_ctrl_cmd;
+                applier.pointer_speed = feel.pointer_speed;
+                applier.scroll_speed = feel.scroll_speed;
+            }
             Ok(Command::Input(msg)) => applier.apply(&msg, Instant::now()),
             Ok(Command::ReleaseAll) => applier.release_all(Instant::now()),
             Err(RecvTimeoutError::Timeout) => applier.tick(Instant::now()),
             Err(RecvTimeoutError::Disconnected) => return,
         }
+        // Ctrl and Cmd only trade places between a Mac and a PC.
+        applier.swap_ctrl_cmd = swap && peer != me;
     }
 }
 
@@ -63,6 +79,7 @@ pub fn run(
     my_name: &str,
     router: &Arc<Mutex<Router>>,
     injector: &Sender<Command>,
+    on_up: impl FnOnce(&str),
 ) -> Result<()> {
     writer.write(&[Message::Hello { version: VERSION, os: me, name: my_name.into() }])?;
     let Message::Hello { version, os, name } = reader.read()? else {
@@ -77,6 +94,7 @@ pub fn run(
     let (tx, rx) = channel();
     let started = Instant::now();
     router.lock().unwrap().connected(tx.clone());
+    on_up(&name);
     let writing = thread::spawn(move || {
         if let Err(e) = write_loop(&mut writer, rx, started) {
             log::debug!("writer stopped: {e:#}");
