@@ -310,3 +310,92 @@ fn screens() -> Vec<Rect> {
     unsafe { EnumDisplayMonitors(null_mut(), null(), Some(each), (&raw mut list) as LPARAM) };
     list
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use abrakeydabra_core::protocol::Message;
+    use std::sync::mpsc::channel;
+    use std::thread;
+
+    /// Uses the real Windows input system for about a second, so it is opt-in:
+    /// `cargo test -p abrakeydabra -- --ignored`. Do not type while it runs.
+    #[test]
+    #[ignore = "injects real input; needs a desktop"]
+    fn real_hooks_and_injection() {
+        prepare().unwrap();
+        let hotkey = Hotkey::parse("ctrl+alt+f19").unwrap();
+        let router = Arc::new(Mutex::new(Router::new(Box::new(Local::default()), hotkey)));
+        let (tx, rx) = channel();
+        router.lock().unwrap().connected(tx);
+        let r = router.clone();
+        let (up, is_up) = channel();
+        thread::spawn(move || capture(r, || up.send(()).unwrap()).unwrap());
+        is_up.recv_timeout(Duration::from_secs(5)).expect("hooks were not installed");
+        let settle = || thread::sleep(Duration::from_millis(200));
+        settle();
+
+        // Input without our mark looks like a physical keyboard to the hooks.
+        let press = |key: Usage, down: bool| {
+            let scan = to_windows(key).unwrap();
+            let extended = if scan & EXTENDED == EXTENDED { KEYEVENTF_EXTENDEDKEY } else { 0 };
+            let flags = KEYEVENTF_SCANCODE | extended | if down { 0 } else { KEYEVENTF_KEYUP };
+            let ki = KEYBDINPUT { wVk: 0, wScan: scan & 0xFF, dwFlags: flags, time: 0, dwExtraInfo: 0 };
+            send(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } });
+        };
+        let mouse = |dx, dy, data: i32, flags| {
+            let mi = MOUSEINPUT { dx, dy, mouseData: data as _, dwFlags: flags, time: 0, dwExtraInfo: 0 };
+            send(INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } });
+        };
+        let press_hotkey = || {
+            for (key, down) in
+                [(L_CTRL, true), (L_ALT, true), (0x6E, true), (0x6E, false), (L_ALT, false), (L_CTRL, false)]
+            {
+                press(key, down);
+            }
+            settle();
+        };
+
+        press_hotkey();
+        assert!(router.lock().unwrap().is_controlling(), "hotkey was not seen");
+        assert_eq!(rx.try_iter().next(), Some(Message::Enter));
+
+        // Everything is captured, and the arrow stays put.
+        let parked = cursor();
+        press(0x6D, true); // F18
+        press(0x6D, false);
+        press(R_SHIFT, true); // Windows flags this one oddly
+        press(R_SHIFT, false);
+        mouse(12, 0, 0, MOUSEEVENTF_MOVE);
+        mouse(0, 0, 120, MOUSEEVENTF_WHEEL);
+        settle();
+        let seen: Vec<_> = rx.try_iter().collect();
+        for want in [Message::Keys(vec![0x6D]), Message::Keys(vec![R_SHIFT]), Message::Scroll { dx: 0.0, dy: 120.0 }] {
+            assert!(seen.contains(&want), "{want:?} not captured: {seen:?}");
+        }
+        assert!(seen.iter().any(|m| matches!(m, Message::Motion { dx, .. } if *dx > 0.0)), "no movement: {seen:?}");
+        let now = cursor();
+        assert_eq!((now.x, now.y), (parked.x, parked.y), "the local pointer moved");
+
+        // What we inject must not be captured again.
+        let mut input = Input::new().unwrap();
+        input.key(0x6C, true, false); // F17
+        assert!(Local::default().is_down(0x6C), "injected key did not reach Windows");
+        input.key(0x6C, false, false);
+        settle();
+        assert!(!rx.try_iter().any(|m| matches!(m, Message::Keys(_))), "injected key was captured again");
+
+        // The same keys must also bring us back.
+        press_hotkey();
+        assert!(!router.lock().unwrap().is_controlling(), "could not switch back");
+
+        let before = cursor();
+        input.motion(40.0, 25.0);
+        settle();
+        let after = cursor();
+        let want = |d: f64| (d * scale()).round() as i32;
+        let off = ((after.x - before.x - want(40.0)).abs(), (after.y - before.y - want(25.0)).abs());
+        assert!(off.0 <= 1 && off.1 <= 1, "moved from {},{} to {},{}", before.x, before.y, after.x, after.y);
+        println!("key repeat from Windows settings: {:?}", input.repeat_timing());
+    }
+}
