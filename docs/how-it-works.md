@@ -153,7 +153,44 @@ prompt; connecting outwards does not. It has nothing to do with who controls who
 - **Display scaling.** Movement is sent in points, so it covers the same
   distance on a 100% and a 200% display.
 
-## 7. Limits set by the operating systems
+## 7. The menu bar and tray app (`app/engine.rs`, `app/bin/abrakeydabra`)
+
+**One engine, two front ends.** `engine.rs` does the work and reports a status.
+The menu and the terminal command both sit on top of it. Neither contains any
+connection logic, so they cannot drift apart.
+
+**Two programs instead of one.** Windows decides *when a program is built*
+whether it gets a terminal window. One that does would show an empty black window
+behind the tray icon; one that does not cannot print. So there is `abrakeydabra`
+for the tray and `abra` for the terminal.
+
+**Libraries here, not in the input code.** Hooks are what this app is about, so
+those are written directly against the OS. A menu is ordinary plumbing, so `tao`
+(event loop) and `tray-icon` (icon and menu) handle it. *Rejected:* Tauri or
+Electron, which bring a whole web view for what is a menu and three dialogs.
+
+**Who owns which thread.** Both systems require menus to live on the main thread.
+Input capture used to live there; now it has its own, so an open menu can never
+delay your typing. Threads talk to the menu only by posting events to its loop.
+
+**One network thread, one job at a time.** Pairing and staying connected both
+need the port. Rather than locking it, a single thread does either one or the
+other. A new job cancels the current one, by closing its socket if it is waiting.
+
+**A lock file** stops a second copy from starting. Two copies would both grab
+the keyboard. The OS releases the lock even after a crash.
+
+**The icon is drawn by code** (`icon.rs`), so it is sharp at every size. On a Mac
+it is a "template": pure black, which macOS recolors for light and dark menu bars.
+
+**Asking for a code on Windows.** Windows has no ready-made text prompt, so the
+dialog is described in memory in the same binary layout that .exe files use.
+
+**Permissions and signatures.** macOS ties the Accessibility permission to an
+app's signature. Without a paid Developer ID the signature is different for each
+build, so a rebuilt app must be allowed again.
+
+## 8. Limits set by the operating systems
 
 - **Windows admin windows.** A normal program may not send input to a more
   privileged one (UIPI), and is not told that it failed. While an admin window
@@ -170,7 +207,7 @@ prompt; connecting outwards does not. It has nothing to do with who controls who
 
 ```text
 crates/core   no OS code: keys, router, protocol, encryption, sessions
-crates/app    the program: command line, settings, platform/mac.rs, platform/windows.rs
+crates/app    engine, settings, icon, platform/ (hooks), bin/ (menu app and terminal command)
 ```
 
 The split exists for testing. Everything subtle is in `core` and can be tested on
