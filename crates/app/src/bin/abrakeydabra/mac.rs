@@ -187,6 +187,14 @@ pub fn open_permissions() {
         .status();
 }
 
+/// Opens a web page in the browser.
+pub fn open_page(url: &str) -> Result<()> {
+    if !Command::new("open").arg(url).status()?.success() {
+        bail!("macOS could not open the browser");
+    }
+    Ok(())
+}
+
 pub fn open_text(path: &Path) -> Result<()> {
     if !Command::new("open").arg("-t").arg(path).status()?.success() {
         bail!("macOS could not open {}", path.display());

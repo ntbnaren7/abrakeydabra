@@ -24,6 +24,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 const MAC: bool = cfg!(target_os = "macos");
 const HERE: &str = if MAC { "this Mac" } else { "this PC" };
+const PRIVACY: &str = "https://github.com/ntbnaren7/abrakeydabra/blob/main/PRIVACY.md";
 
 enum UserEvent {
     /// Something in `Engine::status` may have changed.
@@ -373,6 +374,12 @@ impl App {
             "log" => {
                 if let Err(e) = config::log_file().and_then(|path| desktop::open_text(&path)) {
                     desktop::message("Could not open the log", &format!("{e:#}"));
+                }
+            }
+            // The address is here and not in the message, so the panel cannot choose it.
+            "privacy" => {
+                if let Err(e) = desktop::open_page(PRIVACY) {
+                    desktop::message("Could not open the page", &format!("{e:#}\n\n{PRIVACY}"));
                 }
             }
             other => log::warn!("the panel said {other:?}"),

@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail};
 use std::path::Path;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event_loop::EventLoop;
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -11,6 +11,7 @@ use tray_icon::{Icon, TrayIcon};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
 use wry::{WebViewBuilder, WebViewBuilderExtWindows};
@@ -121,6 +122,17 @@ pub fn set_start_at_login(on: bool) -> Result<()> {
 
 /// Windows needs no permission for this.
 pub fn open_permissions() {}
+
+/// Opens a web page in the browser.
+pub fn open_page(url: &str) -> Result<()> {
+    let url = wide(url);
+    let result = unsafe { ShellExecuteW(null_mut(), w!("open"), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    // Anything up to 32 is an error code.
+    if result as isize <= 32 {
+        bail!("Windows could not open the browser");
+    }
+    Ok(())
+}
 
 pub fn open_text(path: &Path) -> Result<()> {
     std::process::Command::new("notepad.exe").arg(path).spawn()?;
