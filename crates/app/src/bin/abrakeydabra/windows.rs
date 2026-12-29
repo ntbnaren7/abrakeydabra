@@ -136,6 +136,10 @@ impl Note {
 
     /// `place` turns a size into a corner of the screen and its scale.
     pub fn show(&self, mac: bool, words: &str, place: impl Fn((f64, f64)) -> Option<((f64, f64), f64)>) {
+        // Drawn this much larger and then made smaller. At its real size, this
+        // way of drawing text puts every letter on whole pixels, which looks
+        // uneven and coarse.
+        const FINE: i32 = 4;
         let (before, after, height) = icon::NOTE;
         // The scale depends on the screen, and the width on the scale.
         let Some((_, scale)) = place((200.0, height)) else { return };
@@ -145,7 +149,7 @@ impl Note {
         unsafe {
             let canvas = CreateCompatibleDC(null_mut());
             let font = CreateFontW(
-                -pixels(13.0),
+                -pixels(13.0 * FINE as f64),
                 0,
                 0,
                 0,
@@ -156,7 +160,7 @@ impl Note {
                 DEFAULT_CHARSET as u32,
                 OUT_DEFAULT_PRECIS as u32,
                 CLIP_DEFAULT_PRECIS as u32,
-                ANTIALIASED_QUALITY as u32, // the usual colored edges need a plain background
+                ANTIALIASED_QUALITY as u32,
                 (DEFAULT_PITCH | FF_DONTCARE) as u32,
                 w!("Segoe UI"),
             );
@@ -164,42 +168,47 @@ impl Note {
             let mut text = SIZE { cx: 0, cy: 0 };
             GetTextExtentPoint32W(canvas, words.as_ptr(), length, &mut text);
 
-            let width = before + (text.cx as f64 / scale).min(420.0) + after;
+            let width = before + (text.cx as f64 / FINE as f64 / scale).min(420.0) + after;
             let (w, h) = (pixels(width), pixels(height));
-            let mut about: BITMAPINFO = std::mem::zeroed();
-            about.bmiHeader = BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h, // from the top down
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            };
-            let mut bits = null_mut();
-            let bitmap = CreateDIBSection(canvas, &about, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
             let back = icon::note(width, scale, 8.0, mac);
+            let (letters, letter_bits) = bitmap(canvas, w * FINE, h * FINE);
+            let (picture, picture_bits) = bitmap(canvas, w, h);
             if let Some((x, y)) = place((width, height)).map(|p| p.0)
-                && !bitmap.is_null()
+                && !letters.is_null()
+                && !picture.is_null()
                 && back.len() == (w * h * 4) as usize
             {
-                let bitmap_before = SelectObject(canvas, bitmap as HGDIOBJ);
-                let picture = std::slice::from_raw_parts_mut(bits.cast::<u8>(), back.len());
-                for (to, from) in picture.chunks_mut(4).zip(back.chunks(4)) {
-                    to.copy_from_slice(&[from[2], from[1], from[0], 0]);
-                }
+                // White on black, so each value says how much of a letter is there.
+                let bitmap_before = SelectObject(canvas, letters as HGDIOBJ);
                 SetBkMode(canvas, TRANSPARENT as _);
-                SetTextColor(canvas, if mac { 0x1B1615 } else { 0xFFFFFF });
-                let mut room = RECT { left: pixels(before), top: 0, right: w - pixels(after) + 1, bottom: h };
+                SetTextColor(canvas, 0xFFFFFF);
+                let mut room = RECT {
+                    left: pixels(before) * FINE,
+                    top: 0,
+                    right: (w - pixels(after) + 1) * FINE,
+                    bottom: h * FINE,
+                };
                 let how = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
                 DrawTextW(canvas, words.as_ptr(), length, &mut room, how);
                 GdiFlush();
-                // Text knows nothing of opacity. Windows expects colors that
-                // are already multiplied by it.
-                for (to, from) in picture.chunks_mut(4).zip(back.chunks(4)) {
-                    (0..3).for_each(|i| to[i] = (to[i] as u16 * from[3] as u16 / 255) as u8);
+
+                let (wide, fine) = (w as usize, FINE as usize);
+                let letters = std::slice::from_raw_parts(letter_bits, back.len() * fine * fine);
+                let out = std::slice::from_raw_parts_mut(picture_bits, back.len());
+                let ink: [u32; 3] = if mac { [0x15, 0x16, 0x1B] } else { [255; 3] };
+                for (i, (to, from)) in out.chunks_mut(4).zip(back.chunks(4)).enumerate() {
+                    let (x, y) = (i % wide * fine, i / wide * fine);
+                    let rows = (y..y + fine).flat_map(|y| (x..x + fine).map(move |x| (y * wide * fine + x) * 4));
+                    let full = (fine * fine) as u32 * 255;
+                    let part = rows.map(|at| letters[at] as u32).sum::<u32>();
+                    for (k, ink) in ink.iter().enumerate() {
+                        let mixed = (from[k] as u32 * (full - part) + ink * part) / full;
+                        // Windows wants blue first, and already multiplied by the opacity.
+                        to[2 - k] = (mixed * from[3] as u32 / 255) as u8;
+                    }
                     to[3] = from[3];
                 }
+                SelectObject(canvas, picture as HGDIOBJ);
                 let blend = BLENDFUNCTION {
                     BlendOp: AC_SRC_OVER as u8,
                     BlendFlags: 0,
@@ -212,7 +221,8 @@ impl Note {
                 ShowWindow(self.0, SW_SHOWNOACTIVATE);
                 SelectObject(canvas, bitmap_before);
             }
-            DeleteObject(bitmap as HGDIOBJ);
+            DeleteObject(letters as HGDIOBJ);
+            DeleteObject(picture as HGDIOBJ);
             SelectObject(canvas, font_before);
             DeleteObject(font as HGDIOBJ);
             DeleteDC(canvas);
@@ -221,6 +231,25 @@ impl Note {
 
     pub fn hide(&self) {
         unsafe { ShowWindow(self.0, SW_HIDE) };
+    }
+}
+
+/// An empty picture and its bytes: blue, green, red, opacity.
+unsafe fn bitmap(canvas: HDC, width: i32, height: i32) -> (HBITMAP, *mut u8) {
+    unsafe {
+        let mut about: BITMAPINFO = std::mem::zeroed();
+        about.bmiHeader = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height, // from the top down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..std::mem::zeroed()
+        };
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(canvas, &about, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        (bitmap, bits.cast())
     }
 }
 
