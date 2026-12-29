@@ -76,10 +76,25 @@ fn a_click_on_allow_connects() {
     std::thread::sleep(Duration::from_secs(2));
     assert!(panel().is_some(), "the panel closed by itself:\n{}", read(&pc, "abra.log"));
 
-    // A click anywhere else closes it. A while later the page is unloaded, and
-    // the request below has to bring it back.
+    // A click anywhere else closes it.
     click(200, 200);
     wait_for("the panel to close", || panel().is_none().then_some(()));
+
+    // A click on the icon opens it, and must not count as a click elsewhere. The
+    // icon may be behind the "^", so Windows' message about the click is sent
+    // from here, right after a real click.
+    std::thread::sleep(Duration::from_secs(1));
+    click(200, 200);
+    const FROM_ICON: u32 = 6002; // in `tray-icon`
+    unsafe { PostMessageW(FindWindowW(w!("tray_icon_app"), null()), FROM_ICON, 0, WM_LBUTTONUP as isize) };
+    wait_for("the panel to open by the icon", panel);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(panel().is_some(), "the click that opened the panel closed it again");
+
+    // A while after it closed the page is unloaded, and the request below has
+    // to bring it back.
+    click(200, 200);
+    wait_for("the panel to close again", || panel().is_none().then_some(()));
     std::thread::sleep(Duration::from_secs(23));
 
     // The "Mac": the terminal version, asking to connect.
