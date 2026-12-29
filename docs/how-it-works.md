@@ -265,9 +265,11 @@ became fn+F, which means full screen. The marks now come from a table, and a tes
 that with what macOS says about each key.
 
 **Permissions and signatures.** macOS ties the Accessibility permission to an
-app's signature, and the keychain does the same with our entry. Without a paid
-Developer ID the signature is different for each build, so a rebuilt app must be
-allowed and paired again.
+app's signature. The downloads are signed with a certificate the project made itself. It
+does not remove the warning on the first start, but a new version is seen as the same app
+and keeps the permission. A build without it counts as a new app each time. The keychain is
+stricter: without a paid Developer ID it ties our entry to the exact build. So after every
+update the two computers must be connected again.
 
 **The panel is a web page** (`ui/`). `panel.js` and `panel.css` draw it from a state
 object and report clicks. They know nothing about keyboards or networks. In a

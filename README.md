@@ -52,7 +52,7 @@
 </p>
 
 > [!NOTE]
-> Both systems warn on the first start, because the app is not signed: certificates cost money.
+> Both systems warn on the first start, because the app has no certificate from Apple or Microsoft: those cost money.
 > Only open a download from this repository, or [build it yourself](#build).
 
 ## Good to know
@@ -77,7 +77,9 @@
 <summary><b>It stopped working after an update</b></summary>
 <br>
 
-On the Mac, the old switch still looks on, but belongs to the old version. Quit Abrakeydabra, and remove it with the minus button under *Accessibility*, and under *Input Monitoring* if it is there. Open it, allow *Accessibility* again and connect once more. An app that is not signed needs that after every update.
+Connect the two computers once more. A new version on the Mac cannot read what the old one kept in the keychain, and starts without the connection.
+
+If you build the app yourself, macOS also takes each build for a new app. The old switch still looks on, but belongs to the old build. Quit Abrakeydabra, remove it with the minus button under *Accessibility*, and under *Input Monitoring* if it is there. Then open it and allow *Accessibility* again.
 
 </details>
 
