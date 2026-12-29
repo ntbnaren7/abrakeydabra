@@ -285,6 +285,30 @@ web view each system already has. Electron would bundle a whole browser.
 memory than everything else together. The panel loads it when it opens, in about 0.2
 seconds on a Mac, and lets go of it 20 seconds after it closed.
 
+*On Windows it draws without the graphics card* (`WEB_ARGS` in `windows.rs`). With it, the
+graphics driver took about 90 MB, half of everything, to draw a window of 320 points. On one
+laptop with two graphics chips, open and in MB of private memory:
+
+| | Right after opening | After ten switches | Processor while switching |
+| --- | --- | --- | --- |
+| As WebView2 comes | 190 | 290 | 37 % of one core |
+| `--disable-gpu` | 115 | 155 | 51 % |
+| the same, and `--optimize-for-size` | 115 | 125 | 47 to 66 % |
+
+The second switch is for the page's JavaScript engine. It cleans up earlier, so the leftovers of
+an animation do not pile up. The window opens as fast as before and shows as many frames per second.
+Side by side it looks the same, in light and dark and at 100 % and 150 %; many pixels differ, but
+only by a trace. An animation takes more of the processor, but the graphics card can rest.
+
+*What did not help:* choosing the slower graphics chip (it was already used), turning off only
+the last step on the graphics card (its driver is loaded anyway), a limit for the JavaScript
+memory, WebView2's own "low memory" level, and a page without shadows. An empty page takes 112 MB, so
+there is little left to gain from the page itself. *What we did not want:* drawing inside the
+browser process would save another 7 MB, but then a mistake there is no longer locked in a
+process with fewer rights. For the same reason the page keeps its own locked-down process.
+
+`check-windows.ps1` allows 130 MB, a little more than an open window takes after some use.
+
 *Is a web page in the app safe?* It is built into the program, its rules forbid it to
 load anything from anywhere, and it cannot navigate away. Names of other computers
 are only ever inserted as text.

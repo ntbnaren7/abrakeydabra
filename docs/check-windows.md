@@ -50,7 +50,7 @@ stays open for the next part.
 | --- | --- |
 | Format, lint, all tests, release build | passed |
 | Real keys and mouse, a real click on *Allow*, the note on the screen | passed |
-| Memory with the window open | under 200 MB |
+| Memory with the window open | under 130 MB |
 | Memory with the window closed | under 20 MB |
 | Processor at rest | under 0.5 % of one core |
 | Delay added to every key press and mouse movement | under 2 ms |

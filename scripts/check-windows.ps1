@@ -240,13 +240,13 @@ if ($Only -ne "code" -and (Test-Path $exe)) {
     if (Wait-Until { [Probe]::PanelIsOpen() } 90) {
         Start-Sleep 6
         $memory = Measure-Memory $app.Id
-        Row "Memory, window open" ($memory.mb -lt 200) ("{0:n1} MB in {1} processes" -f $memory.mb, $memory.count) "under 200 MB"
+        Row "Memory, window open" ($memory.mb -lt 130) ("{0:n1} MB in {1} processes" -f $memory.mb, $memory.count) "under 130 MB"
         Write-Host "Now click somewhere else, so that its window closes." -ForegroundColor Magenta
         if (-not (Wait-Until { -not [Probe]::PanelIsOpen() } 90)) { Row "Window closes" $false "it stayed open" "a click elsewhere closes it" }
         Write-Host "      waiting until it lets go of its window ..." -ForegroundColor DarkGray
         Start-Sleep 28
     } else {
-        Row "Memory, window open" $false "not measured, the window did not open" "under 200 MB"
+        Row "Memory, window open" $false "not measured, the window did not open" "under 130 MB"
     }
 
     $memory = Measure-Memory $app.Id

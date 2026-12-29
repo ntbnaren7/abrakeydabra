@@ -39,8 +39,15 @@ pub fn style(window: WindowBuilder) -> WindowBuilder {
     window.with_skip_taskbar(true).with_undecorated_shadow(true).with_drag_and_drop(false)
 }
 
+/// Draw without the graphics card, whose driver took half of all the memory, and
+/// clean up after an animation sooner. `docs/how-it-works.md` has the numbers.
+/// These replace the arguments of `wry`, so the first one repeats its own.
+const WEB_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --disable-gpu --js-flags=--optimize-for-size";
+
 pub fn style_web(web: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
     web.with_browser_accelerator_keys(false) // no F5, no Ctrl+P
+        .with_additional_browser_args(WEB_ARGS)
 }
 
 fn native(window: &Window) -> HWND {
