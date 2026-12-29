@@ -1,104 +1,128 @@
-<p align="center"><img src="ui/logo.svg" alt="" width="112"></p>
-<h1 align="center">Abrakeydabra</h1>
-<p align="center"><em>Say the magic word. Your keyboard's on the other laptop.</em></p>
-
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/switch-dark.png">
-    <img src="docs/pictures/switch-light.png" width="720" alt="The panel before and after a switch. First the silver Mac half is lit and holds the pointer. Then the blue PC half is lit and the same pointer is there.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/banner-dark.png">
+    <img src="docs/pictures/banner-light.png" alt="Abrakeydabra. One keyboard. Both computers.">
   </picture>
 </p>
 
-Use either laptop's keyboard and trackpad or mouse on the other. It works in both
-directions between a Mac and a Windows PC. Press **Ctrl+Alt+Space**, or click the other
-half, and your pointer crosses over.
+<p align="center">
+  <em>Say the magic word. Your keyboard’s on the other laptop.</em><br><br>
+  <a href="https://github.com/ntbnaren7/abrakeydabra/releases"><b>Download</b></a> &nbsp;·&nbsp;
+  <a href="#start">Start</a> &nbsp;·&nbsp;
+  <a href="PRIVACY.md">Privacy</a> &nbsp;·&nbsp;
+  <a href="docs/how-it-works.md">How it works</a> &nbsp;·&nbsp;
+  <a href="CONTRIBUTING.md">Take part</a>
+</p>
 
-- **Nothing to type in.** The computers find each other. Click *Connect*, check that both
-  show the same number, done.
-- **Private.** Everything goes straight from one to the other, encrypted. No account, no
-  server. [What the app knows and keeps](PRIVACY.md).
-- **Small.** One program in the menu bar or tray. Free and open source.
+<br>
 
-**Status: early.** It lives in the menu bar (Mac) and the tray (Windows). See
-[what is missing](#not-there-yet).
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/connect-dark.svg"><img src="docs/pictures/connect-light.svg" width="56" alt=""></picture>
+      <h3>One click</h3>
+      Your Mac and your PC find each other. Same number on both? Connected.
+    </td>
+    <td width="33%" align="center" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/switch-dark.svg"><img src="docs/pictures/switch-light.svg" width="56" alt=""></picture>
+      <h3>Both ways</h3>
+      Either keyboard and pointer works on the other computer.
+    </td>
+    <td width="33%" align="center" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/private-dark.svg"><img src="docs/pictures/private-light.svg" width="56" alt=""></picture>
+      <h3>Private</h3>
+      Encrypted, straight across your network. No account, no server.
+    </td>
+  </tr>
+</table>
 
-## Use it
+## Start
 
-Open it on both computers, on the same network.
+**1. Open it on both computers**, on the same network.
 
-1. **Mac:** open `Abrakeydabra.app` from your Applications folder and allow it
-   under *Accessibility* and *Input Monitoring*. macOS then asks about devices on
-   your local network; allow that too.
-2. **Windows:** start `Abrakeydabra.exe`. The icon may be hidden behind the `^`
-   arrow next to the clock.
-3. They find each other. Click **Connect** on either one. Both show a number. If it is
-   the same, click **It Matches** there and **Allow** on the other. That is needed once.
-   After that they connect by themselves.
+| | First start | Then |
+| --- | --- | --- |
+| **Mac** | *System Settings › Privacy & Security ›* **Open Anyway** | Allow *Accessibility*, *Input Monitoring* and your local network |
+| **Windows** | **More info › Run anyway** | Find the icon next to the clock, maybe behind the `^` |
+
+**2. Click Connect** on either one, and compare the numbers. You do this once.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/pair-dark.png">
-    <img src="docs/pictures/pair-light.png" width="720" alt="Pairing: both computers show the number 862 273, and each asks to confirm it.">
+    <img src="docs/pictures/pair-light.png" width="680" alt="Pairing: both computers show the number 862 273, and each asks to confirm it.">
   </picture>
 </p>
 
-If they do not find each other (some networks keep computers apart), choose *Show This
-Mac's Address* on the Mac and *Enter an Address* on the PC.
+**3. Press Ctrl+Alt+Space** and you are on the other computer. The same keys bring you back.
 
-Press **Ctrl+Alt+Space** (Ctrl+Option+Space on the Mac) to send *that* keyboard
-and pointer to the other computer. Press it again on the same keyboard to come back.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/switch-dark.png">
+    <img src="docs/pictures/switch-light.png" width="680" alt="The panel before and after a switch. First the silver Mac half is lit and holds the pointer. Then the blue PC half is lit and the same pointer is there.">
+  </picture>
+</p>
 
-The icon is faint when there is no connection, solid when there is, and becomes a
-colored tile while you are controlling the other computer. Click it for the panel.
-The gear there leads to the speeds, the Ctrl and Command swap, starting at login and
-quitting. The hotkey is in the settings file.
+> [!NOTE]
+> Both systems warn on the first start, because the app is not signed: certificates cost money.
+> Only open a download from this repository, or [build it yourself](#build).
 
-If the Mac's own firewall is on, allow incoming connections for Abrakeydabra.
+## Good to know
 
-There is also a terminal version, `abra pair` and `abra run`, if you build it yourself.
-It has its own pairing, separate from the app's.
+<table>
+  <tr><td><b>On a Mac keyboard</b></td><td>Alt is the Option key</td></tr>
+  <tr><td><b>Shortcuts</b></td><td>Command and Ctrl trade places. You can turn that off</td></tr>
+  <tr><td><b>The icon</b></td><td>Faint: not connected. Solid: connected. Colored: you are on the other computer</td></tr>
+  <tr><td><b>The gear</b></td><td>Speeds, start at login, quit</td></tr>
+</table>
 
-### The warning on first start
+<details>
+<summary><b>They do not find each other</b></summary>
+<br>
 
-The app is not signed, because certificates cost money. Both systems warn about that:
+- Some networks keep computers apart. Choose *Show This Mac’s Address* on the Mac and *Enter an Address* on the PC.
+- If the Mac’s firewall is on, allow incoming connections for Abrakeydabra.
 
-- **Mac:** after the warning, open *System Settings > Privacy & Security*, scroll down
-  and click **Open Anyway**.
-- **Windows:** click **More info**, then **Run anyway**.
+</details>
 
-Only do this for a download from this repository, or build it yourself. After an update,
-the Mac must be allowed under *Accessibility* and paired again.
+<details>
+<summary><b>It stopped working after an update</b></summary>
+<br>
 
-## Build it yourself
+On the Mac, allow it under *Accessibility* again and connect once more. An app that is not signed needs that after every update.
 
-You need [Rust](https://rustup.rs).
+</details>
 
-- **Windows:** `cargo build --release`, then start `target\release\abrakeydabra.exe`.
-- **Mac:** `scripts/bundle-mac.sh` makes `dist/Abrakeydabra.app`. Such a build must be
-  allowed under *Accessibility* and paired again after every rebuild.
+## Build
 
-More about building, testing and trying the design in a browser is in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+With [Rust](https://rustup.rs) installed:
+
+```sh
+scripts/bundle-mac.sh     # Mac: makes dist/Abrakeydabra.app
+cargo build --release     # Windows: makes target\release\abrakeydabra.exe
+```
+
+There is also a terminal version, `abra pair` and `abra run`. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 ## Not there yet
 
 - Windows admin windows, UAC prompts and the lock screen
-- Keys typed on the Mac while a Mac password field is active
-- Brightness and media keys, three-finger gestures, pinch
-- Installers, more than two machines
+- Typing from the Mac while one of its password fields is active
+- Brightness and media keys, pinch, three-finger gestures
+- Installers, and more than two computers
 
 ## Take part
 
-Bug reports, ideas and pull requests are welcome. Trying it on more keyboards, mice and
-Windows versions helps most right now. Start with [CONTRIBUTING.md](CONTRIBUTING.md);
-[docs/how-it-works.md](docs/how-it-works.md) explains how it is built and why.
+This is an early version. Trying it on more keyboards, mice and Windows versions helps most.
 
-Found a security problem? [Report it privately](SECURITY.md).
+[Report a bug](https://github.com/ntbnaren7/abrakeydabra/issues) &nbsp;·&nbsp; [Contribute](CONTRIBUTING.md) &nbsp;·&nbsp; [Report a security problem](SECURITY.md)
 
-## License
+<br>
 
-[MIT](LICENSE). The Windows app contains the [Inter](https://rsms.me/inter/) typeface,
-under the [SIL Open Font License](https://openfontlicense.org).
-
-Abrakeydabra is an independent project. Mac and macOS are trademarks of Apple Inc. Windows is
-a trademark of Microsoft Corporation. Neither company made, approved or sponsored it.
+<p align="center">
+  Made by <a href="https://naren7.me/">Naren A</a> &nbsp;·&nbsp; <a href="LICENSE">MIT License</a>
+</p>
+<p align="center"><sub>
+  The Windows app contains the <a href="https://rsms.me/inter/">Inter</a> typeface, under the <a href="https://openfontlicense.org">SIL Open Font License</a>.<br>
+  Independent project. Mac and macOS are trademarks of Apple Inc., Windows of Microsoft Corporation. Neither made, approved or sponsored it.
+</sub></p>
