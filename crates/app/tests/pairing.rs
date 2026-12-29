@@ -2,7 +2,7 @@
 //! the terminal command the way two people would.
 
 use std::io::{Read, Write};
-use std::net::UdpSocket;
+use std::net::{TcpListener, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -70,8 +70,19 @@ impl Person {
     }
 }
 
+/// The app uses the same number for UDP and TCP. Windows keeps ranges of TCP
+/// ports for itself, and a port that is free for UDP can lie in one of them.
 fn free_port() -> u16 {
-    UdpSocket::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port()
+    let mut tried = vec![]; // kept open, or the next one could be the same
+    loop {
+        let udp = UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = udp.local_addr().unwrap().port();
+        if TcpListener::bind(("0.0.0.0", port)).is_ok() {
+            return port;
+        }
+        tried.push(udp);
+        assert!(tried.len() < 5000, "no free port");
+    }
 }
 
 const NUMBER: &str = "must show this number:";
