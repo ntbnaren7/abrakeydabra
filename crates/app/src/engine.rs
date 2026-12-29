@@ -74,8 +74,8 @@ pub struct Status {
     pub asking: bool,
     /// False until the OS lets us see input.
     pub capturing: bool,
-    /// The permissions that are in the way, as macOS calls them.
-    pub missing: Vec<&'static str>,
+    /// The permission that is in the way, as macOS calls it.
+    pub missing: Option<&'static str>,
 }
 
 /// Called whenever `status()` may have changed.
@@ -185,7 +185,7 @@ pub(crate) struct Shared {
     router: Arc<Mutex<Router>>,
     injector: Sender<Command>,
     capturing: AtomicBool,
-    missing: Mutex<Vec<&'static str>>,
+    missing: Mutex<Option<&'static str>>,
     notify: Notify,
 }
 
@@ -367,7 +367,7 @@ impl Engine {
             controlled,
             asking: pairing.is_some_and(|p| p.asking),
             capturing: self.shared.capturing.load(Ordering::SeqCst),
-            missing: self.shared.missing.lock().unwrap().clone(),
+            missing: *self.shared.missing.lock().unwrap(),
         }
     }
 
@@ -485,14 +485,13 @@ fn keep_capturing(shared: &Shared) {
         }
     };
     loop {
-        let missing = platform::missing_permissions();
-        let news = *shared.missing.lock().unwrap() != missing;
-        if news {
-            *shared.missing.lock().unwrap() = missing.clone();
+        let missing = platform::missing_permission();
+        let before = std::mem::replace(&mut *shared.missing.lock().unwrap(), missing);
+        if before != missing {
             shared.changed();
         }
-        if !missing.is_empty() {
-            tell(format!("waiting for a permission: {}", missing.join(", ")));
+        if let Some(name) = missing {
+            tell(format!("waiting for a permission: {name}"));
             thread::sleep(Duration::from_secs(2));
             continue;
         }

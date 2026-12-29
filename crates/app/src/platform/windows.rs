@@ -27,8 +27,8 @@ pub fn machine_name() -> String {
 }
 
 /// Windows asks for none.
-pub fn missing_permissions() -> Vec<&'static str> {
-    vec![]
+pub fn missing_permission() -> Option<&'static str> {
+    None
 }
 
 pub fn prepare() -> Result<()> {

@@ -89,7 +89,6 @@ unsafe extern "C" {
     fn IOServiceOpen(service: u32, task: u32, kind: u32, connection: *mut u32) -> i32;
     fn IOServiceClose(connection: u32) -> i32;
     fn IOObjectRelease(object: u32) -> i32;
-    fn IOHIDCheckAccess(request: u32) -> u32;
     fn IOHIDGetModifierLockState(connection: u32, which: i32, state: *mut bool) -> i32;
     fn IOHIDSetModifierLockState(connection: u32, which: i32, state: bool) -> i32;
     static mach_task_self_: u32;
@@ -109,51 +108,44 @@ pub fn machine_name() -> String {
 /// Check permissions before anything else, since macOS reports a missing one
 /// only as "the tap could not be created".
 pub fn prepare() -> Result<()> {
-    let missing = missing_permissions();
-    if missing.contains(&ACCESSIBILITY) {
+    let Some(missing) = missing_permission() else { return Ok(()) };
+    if missing == ACCESSIBILITY {
         // Only this one, and not Input Monitoring: Accessibility covers it, and
         // asking puts a switch that is off into that list, which takes it away.
         let ask = CFString::from_static_string("AXTrustedCheckOptionPrompt");
         let options = CFDictionary::from_CFType_pairs(&[(ask, CFBoolean::true_value())]);
         unsafe { AXIsProcessTrustedWithOptions(options.as_CFTypeRef()) };
     }
-    if !missing.is_empty() {
-        bail!(
-            "macOS has not allowed this yet. In System Settings > Privacy & Security, turn on {} \
-             for Abrakeydabra, or for the terminal you ran it from.",
-            missing.join(" and ")
-        );
-    }
-    Ok(())
+    bail!(
+        "macOS has not allowed this yet. In System Settings > Privacy & Security, turn on {missing} \
+         for Abrakeydabra, or for the terminal you ran it from."
+    )
 }
 
 pub const INPUT_MONITORING: &str = "Input Monitoring";
 pub const ACCESSIBILITY: &str = "Accessibility";
 
-/// The permissions that are missing, as System Settings calls them.
+/// The permission that is missing, as System Settings calls it.
 ///
 /// Accessibility is enough, unless this app is in the list of Input Monitoring
 /// and switched off there. Then macOS lets us have a tap, says nothing, and
-/// leaves the keys out: the pointer works and the hotkey is dead.
-pub fn missing_permissions() -> Vec<&'static str> {
+/// leaves the keys out: the pointer works and the hotkey is dead. That can only
+/// be seen with Accessibility on; before, macOS says no to everything.
+pub fn missing_permission() -> Option<&'static str> {
     use CGEventType::*;
     // A running app can get an old answer to a question, so this also tries it,
     // first with a tap for no events at all.
-    let control = unsafe { AXIsProcessTrusted() } && try_tap(vec![]).is_some();
-    let listen = if !control {
-        !refused_to_listen()
-    } else if TAP.load(Ordering::Acquire).is_null() {
-        let _tap = try_tap(vec![KeyDown, KeyUp]);
-        gets_keys()
-    } else {
-        gets_keys()
-    };
-    [(listen, INPUT_MONITORING), (control, ACCESSIBILITY)].into_iter().filter(|p| !p.0).map(|p| p.1).collect()
+    if !unsafe { AXIsProcessTrusted() } || try_tap(vec![]).is_none() {
+        return Some(ACCESSIBILITY);
+    }
+    let running = !TAP.load(Ordering::Acquire).is_null();
+    let _tap = if running { None } else { try_tap(vec![KeyDown, KeyUp]) };
+    (!gets_keys()).then_some(INPUT_MONITORING)
 }
 
 /// May we watch and hold back input?
 fn allowed() -> bool {
-    missing_permissions().is_empty()
+    missing_permission().is_none()
 }
 
 fn try_tap(events: Vec<CGEventType>) -> Option<CGEventTap<'static>> {
@@ -167,25 +159,17 @@ fn try_tap(events: Vec<CGEventType>) -> Option<CGEventTap<'static>> {
     .ok()
 }
 
-/// Is this app switched off in the list of Input Monitoring? Not being in it is
-/// another answer.
-fn refused_to_listen() -> bool {
-    const LISTEN: u32 = 1;
-    const DENIED: u32 = 1;
-    unsafe { IOHIDCheckAccess(LISTEN) == DENIED }
-}
-
 /// Does macOS give key presses to a tap of this process?
 fn gets_keys() -> bool {
     let mut taps = [TapInfo::default(); 64];
     let mut count = 0;
     let result = unsafe { CGGetEventTapList(taps.len() as u32, taps.as_mut_ptr(), &mut count) };
-    let ours = |t: &&TapInfo| t.owner as u32 == std::process::id();
-    if result != 0 || !taps.iter().take(count as usize).any(|t| ours(&t)) {
-        return !refused_to_listen(); // no list to look at
+    let ours: Vec<_> = taps.iter().take(count as usize).filter(|t| t.owner as u32 == std::process::id()).collect();
+    if result != 0 || ours.is_empty() {
+        return true; // it did not say
     }
     let key_down = 1 << CGEventType::KeyDown as u64;
-    taps.iter().take(count as usize).filter(ours).any(|t| t.events & key_down != 0)
+    ours.iter().any(|t| t.events & key_down != 0)
 }
 
 // ---- the local pointer and keyboard ----
@@ -707,7 +691,7 @@ mod tests {
     #[ignore = "injects real input; needs Accessibility permission"]
     fn real_event_tap_and_injection() {
         prepare().unwrap();
-        assert_eq!(missing_permissions(), [""; 0], "asking a tap made for this");
+        assert_eq!(missing_permission(), None, "asking a tap made for this");
         wait_until_idle();
         let hotkey = Hotkey::parse("ctrl+alt+f19").unwrap();
         let router = Arc::new(Mutex::new(Router::new(Box::new(Local::default()), hotkey)));
@@ -717,7 +701,7 @@ mod tests {
         thread::spawn(move || capture(r, || {}).unwrap());
         let settle = || thread::sleep(Duration::from_millis(150));
         settle();
-        assert_eq!(missing_permissions(), [""; 0], "asking the running tap");
+        assert_eq!(missing_permission(), None, "asking the running tap");
 
         // Events without our mark look like a physical keyboard to the tap.
         let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState).unwrap();

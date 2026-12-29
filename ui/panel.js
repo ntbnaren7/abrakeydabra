@@ -17,7 +17,7 @@
 //        problem (why waiting will not help), error (why connecting failed),
 //        known (name of the paired computer, whatever link says),
 //        dials (this computer can connect to an address), address (its own),
-//        controlling, controlled, capturing, missing (names of macOS permissions),
+//        controlling, controlled, capturing, missing (name of a macOS permission),
 //        fresh (just paired, not used yet),
 //        hotkey, swap, pointer, scroll, login
 // send(action, value): switch, connect id, connect-address text, allow, refuse,
@@ -52,7 +52,7 @@ function mountPanel(root, send) {
     <div class="view permission">
       <h2 data-id="permission-title"></h2>
       <p class="hint" data-id="permission-text"></p>
-      <div class="group" data-id="permission-list"></div>
+      <div class="group" data-id="permission-list"><span data-id="permission-name"></span></div>
       <div class="foot">${push('permission', 'Open System Settings', 'primary')}${gear}</div>
     </div>
     <div class="view nearby">
@@ -95,7 +95,7 @@ function mountPanel(root, send) {
   let state = {}
   let drawnView = '', height = 0
   let view = 'home' // what the user opened: home, nearby, address or settings
-  let drawnFound = '', drawnMissing = '', browsing = false, question = '', forgetting = false
+  let drawnFound = '', browsing = false, question = '', forgetting = false
 
   function go(next) {
     view = next
@@ -133,12 +133,7 @@ function mountPanel(root, send) {
 
     text('permission-title', mac ? 'Permission needed' : 'Starting')
     text('permission-text', mac ? 'To share this keyboard and pointer, turn on Abrakeydabra under:' : 'Connecting to the keyboard and mouse.')
-    // Input Monitoring only when it is switched off there.
-    const missing = s.missing?.length ? s.missing : ['Accessibility']
-    if (drawnMissing !== missing.join()) {
-      drawnMissing = missing.join()
-      el['permission-list'].replaceChildren(...missing.map(name => Object.assign(document.createElement('span'), { textContent: name })))
-    }
+    text('permission-name', s.missing || 'Accessibility') // or Input Monitoring, when it is switched off
     el['permission-list'].hidden = el.permission.parentNode.hidden = !mac
 
     const found = s.nearby || []
