@@ -16,25 +16,13 @@
 
 <br>
 
-<table>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/connect-dark.svg"><img src="docs/pictures/connect-light.svg" width="56" alt=""></picture>
-      <h3>One click</h3>
-      Your Mac and your PC find each other. Same number on both? Connected.
-    </td>
-    <td width="33%" align="center" valign="top">
-      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/switch-dark.svg"><img src="docs/pictures/switch-light.svg" width="56" alt=""></picture>
-      <h3>Both ways</h3>
-      Either keyboard and pointer works on the other computer.
-    </td>
-    <td width="33%" align="center" valign="top">
-      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/private-dark.svg"><img src="docs/pictures/private-light.svg" width="56" alt=""></picture>
-      <h3>Private</h3>
-      Encrypted, straight across your network. No account, no server.
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/card-connect-dark.png"><img src="docs/pictures/card-connect-light.png" width="240" alt="One click. They find each other. Compare a number, done."></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/card-switch-dark.png"><img src="docs/pictures/card-switch-light.png" width="240" alt="Both ways. Either keyboard works on the other computer."></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/card-private-dark.png"><img src="docs/pictures/card-private-light.png" width="240" alt="Private. Straight across your network. No account, no server."></picture>
+</p>
+
+<br>
 
 ## Start
 
