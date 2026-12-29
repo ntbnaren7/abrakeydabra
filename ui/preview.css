@@ -7,7 +7,7 @@ body { display: flex; flex-direction: column; background: var(--page); color: va
 #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; }
 h1 { font-size: 15px; font-weight: 650; margin: 0; }
 #situations { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; min-width: 0; }
-#bar button { font: inherit; color: var(--mute); background: none; border: 0; border-radius: 7px; padding: 7px 10px; cursor: pointer; white-space: nowrap; }
+#bar button { font: inherit; color: var(--mute); background: none; border: 0; border-radius: 7px; padding: 7px 10px; cursor: pointer; white-space: nowrap; transition: background .16s, color .16s; }
 #bar button:hover { color: var(--text); }
 #bar button[aria-pressed=true] { background: var(--pick); color: var(--text); font-weight: 550; }
 #bar button:focus-visible, .icon:focus-visible { outline: 2px solid #3d5cff; outline-offset: 1px; }
@@ -40,21 +40,22 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .icon { width: 34px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; display: grid; place-items: center; cursor: pointer; flex: none; }
 .taskbar .icon { height: 34px; }
 .icon:hover, .icon[aria-expanded=true] { background: rgb(128 128 128 / .3); }
+.icon { transition: background .16s; }
 .icon svg { width: 18px; height: 18px; }
 #mac .icon[data-look=off] > svg { opacity: .4; }
 
-.holder { position: absolute; right: 10px; z-index: 3; box-shadow: 0 0 0 .5px rgb(0 0 0 / .25), 0 18px 50px rgb(0 0 0 / .32); transition: opacity .16s, transform .16s, visibility .16s; }
+.holder { position: absolute; right: 10px; z-index: 3; box-shadow: 0 0 0 .5px rgb(0 0 0 / .25), 0 18px 50px rgb(0 0 0 / .32); transition: opacity .18s ease-out, transform .24s cubic-bezier(.2, .8, .2, 1), visibility .18s; }
 #mac .holder { top: 36px; border-radius: 14px; transform-origin: 70% 0; }
 #windows .holder { bottom: 60px; border-radius: 8px; }
 .holder.closed { opacity: 0; visibility: hidden; }
-#mac .holder.closed { transform: scale(.97) translateY(-6px); } #windows .holder.closed { transform: translateY(28px); }
+#mac .holder.closed { transform: scale(.985) translateY(-4px); } #windows .holder.closed { transform: translateY(12px); }
 
 /* Seen when you switch with the panel closed */
 .note { position: absolute; left: 50%; z-index: 4; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); padding: 9px 16px 9px 12px; border-radius: 12px;
   font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .2s, transform .35s cubic-bezier(.3, 1.4, .5, 1); box-shadow: 0 8px 28px rgb(0 0 0 / .28); }
 #mac .note { top: 46px; transform: translate(-50%, -24px); font-family: -apple-system, system-ui, sans-serif; }
-#windows .note { bottom: 64px; transform: translate(-50%, 24px); border-radius: 8px; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+#windows .note { bottom: 64px; transform: translate(-50%, 24px); border-radius: 8px; font-family: Inter, "Segoe UI", sans-serif; }
 .desk .note.on { opacity: 1; transform: translate(-50%, 0); }
-.note svg { width: 18px; height: 18px; flex: none; }
+.note svg { width: 20px; height: 20px; margin: 0 -2px; flex: none; }
 .note span { overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: reduce) { .holder, .note { transition: none; } }

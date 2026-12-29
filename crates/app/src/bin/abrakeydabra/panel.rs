@@ -6,7 +6,7 @@ use crate::{MAC, UserEvent, desktop};
 use abrakeydabra::config;
 use anyhow::{Context, Result};
 use std::time::{Duration, Instant};
-use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Theme, Window, WindowBuilder};
 use tray_icon::TrayIcon;
@@ -30,7 +30,10 @@ pub struct Panel {
     shows: Shows,
     /// As tall as what the page shows.
     height: f64,
+    /// Where the icon was when the window opened: left, top, width, height.
+    icon: Option<Rect>,
     was_in_front: bool,
+    opened_at: Option<Instant>,
     closed_at: Option<Instant>,
 }
 
@@ -51,7 +54,10 @@ impl Panel {
         // Without a place of its own, Windows' web view creates a folder next
         // to the program.
         let mut context = WebContext::new(Some(config::dir()?.join("webview")));
+        // A Mac has its own font. Inter is for Windows, where it may be missing.
+        let inter = if MAC { "" } else { include_str!("../../../../../ui/inter.css") };
         let page = include_str!("../../../../../ui/app.html")
+            .replace(r#"<link rel="stylesheet" href="inter.css">"#, &format!("<style>{inter}</style>"))
             .replace(
                 r#"<link rel="stylesheet" href="panel.css">"#,
                 &format!("<style>{}</style>", include_str!("../../../../../ui/panel.css")),
@@ -87,7 +93,9 @@ impl Panel {
             _context: context,
             shows: Shows::Nothing,
             height: 200.0,
+            icon: None,
             was_in_front: false,
+            opened_at: None,
             closed_at: None,
         })
     }
@@ -122,9 +130,10 @@ impl Panel {
 
     pub fn open(&mut self, tray: &TrayIcon, focus: bool) {
         self.shows = Shows::Panel;
+        self.opened_at = Some(Instant::now());
         self.run("showPanel()");
         desktop::click_through(&self.window, false);
-        self.place(tray, (WIDTH, self.height));
+        self.place(tray, (WIDTH, self.height), false);
         desktop::show(&self.window, focus);
         if focus {
             let _ = self.web.focus();
@@ -134,8 +143,9 @@ impl Panel {
     pub fn set_height(&mut self, tray: &TrayIcon, height: f64) {
         self.height = height.clamp(60.0, 640.0);
         if self.is_open() {
-            self.place(tray, (WIDTH, self.height));
-            desktop::reshaped(&self.window);
+            // What the page says right after opening is only its first size.
+            let gently = self.opened_at.is_some_and(|t| t.elapsed() > Duration::from_millis(150));
+            self.place(tray, (WIDTH, self.height), gently);
         }
     }
 
@@ -147,34 +157,34 @@ impl Panel {
         self.shows = Shows::Note;
         // Never in the way: clicks go to whatever is behind it.
         desktop::click_through(&self.window, true);
-        self.place(tray, (width.clamp(60.0, 480.0), NOTE_HEIGHT));
+        self.place(tray, (width.clamp(60.0, 480.0), NOTE_HEIGHT), false);
         desktop::show(&self.window, false);
     }
 
     pub fn close(&mut self) {
         if self.is_open() {
             self.closed_at = Some(Instant::now());
-            self.run("panel.show('home')");
+            self.run("closePanel()");
         }
         self.shows = Shows::Nothing;
         desktop::hide(&self.window);
     }
 
-    /// Next to the icon, wherever the menu bar or taskbar is.
-    fn place(&self, tray: &TrayIcon, (w, h): (f64, f64)) {
-        self.window.set_inner_size(LogicalSize::new(w, h));
-        let icon = tray.rect().map(|r| (r.position.x, r.position.y, r.size.width as f64, r.size.height as f64));
+    /// Next to the icon, wherever the menu bar or taskbar is. While it is open
+    /// the window stays there, even if other icons push this one aside.
+    fn place(&mut self, tray: &TrayIcon, (w, h): (f64, f64), gently: bool) {
+        if !gently {
+            let rect = tray.rect();
+            self.icon = rect.map(|r| (r.position.x, r.position.y, r.size.width as f64, r.size.height as f64));
+        }
+        let icon = self.icon;
         let screens: Vec<_> = self.window.available_monitors().map(|m| Screen::new(&m)).collect();
         let around = |s: &&Screen| icon.is_some_and(|i| s.contains(s.convert(i)));
         let Some(screen) = screens.iter().find(around).or(screens.first()) else { return };
         // No icon to be found: the corner where it usually is.
         let icon = icon.map(|i| screen.convert(i)).filter(|&i| screen.contains(i));
         let (x, y) = screen.beside(icon, (w, h));
-        if MAC {
-            self.window.set_outer_position(LogicalPosition::new(x, y));
-        } else {
-            self.window.set_outer_position(PhysicalPosition::new(x, y));
-        }
+        desktop::place(&self.window, (x, y, w * screen.unit, h * screen.unit), gently);
     }
 }
 

@@ -278,8 +278,7 @@ made to work. Every part of it says something:
 - While pairing, the number is split over both. A half goes dark while you wait for it.
 
 The Mac is on the left on *both* computers, so both screens show the same picture.
-Below it are plain words and buttons, in each system's own type and corners. The
-sliders in the settings have a slanted seam as well.
+Below it are plain words and buttons.
 
 *Earlier versions:* one with drawn laptops, glows and moving rings, where the
 decoration hid the one important click, and one that copied the system's sound menu,
@@ -289,9 +288,26 @@ which was clear but could have been any app.
 words and the pointers all calculate their place from it, so animating that number
 moves everything together.
 
-**Icons** are from Phosphor (MIT license). `scripts/icons.mjs` copies the few in use
-into `ui/icons.js` together with the license, so nothing is loaded from the internet.
-There are no Apple or Windows logos, because those are trademarks.
+**Buttons and icons.** There are few of both. A view has one blue button at most, for the
+step that matters; the rest is gray, plain text or a row in a group. A row says in words
+what it does, so it needs no icon. What is left are six small signs (`ui/icons.js`),
+drawn for this app on one grid, so they share a weight and nothing is loaded from the
+internet. Quitting is in the settings: it is rare, and on the first view it was one wrong
+click away. There are no Apple or Windows logos, because those are trademarks.
+
+**Type.** The Mac uses its own font, San Francisco. Apple does not allow it elsewhere, so
+Windows gets Inter, which is close in shape. It is built into the program
+(`ui/inter.css`), cut down to Latin letters. Names in other scripts fall back to the
+system's font.
+
+**Movement** says where something went, and is over in about a quarter of a second. A
+deeper view comes in from the right, and going back brings the last one in from the left.
+Changed words fade. On a Mac the window fades in and out, and grows or shrinks together
+with the page: the page tells the app its *final* height at once, and both then take the
+same time (`--size` in `panel.css`, `RESIZE` in `mac.rs`). An open window keeps its place
+even when other menu bar icons push ours aside. On Windows the window itself changes at
+once, because a web view can lag behind a window that is resized step by step, and
+nobody has tried yet how that looks there. If the system is set to reduce motion, nothing moves.
 
 ## 9. Limits set by the operating systems
 

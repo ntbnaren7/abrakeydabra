@@ -42,16 +42,16 @@ Open it on both computers, on the same network.
   </picture>
 </p>
 
-If they do not find each other (some networks keep computers apart), choose *Show this
-Mac's address* on the Mac and *Enter an address* on the PC.
+If they do not find each other (some networks keep computers apart), choose *Show This
+Mac's Address* on the Mac and *Enter an Address* on the PC.
 
 Press **Ctrl+Alt+Space** (Ctrl+Option+Space on the Mac) to send *that* keyboard
 and pointer to the other computer. Press it again on the same keyboard to come back.
 
 The icon is faint when there is no connection, solid when there is, and becomes a
-colored tile while you are controlling the other computer. Click it for everything
-else, including speeds, the Ctrl and Command swap, and starting at login. The hotkey
-is in the settings file.
+colored tile while you are controlling the other computer. Click it for the panel.
+The gear there leads to the speeds, the Ctrl and Command swap, starting at login and
+quitting. The hotkey is in the settings file.
 
 If the Mac's own firewall is on, allow incoming connections for Abrakeydabra.
 
@@ -69,58 +69,16 @@ The app is not signed, because certificates cost money. Both systems warn about 
 Only do this for a download from this repository, or build it yourself. After an update,
 the Mac must be allowed under *Accessibility* and paired again.
 
-## Build
+## Build it yourself
 
-**On Windows.** You need [Rust](https://rustup.rs). Its installer also offers the
-Microsoft C++ Build Tools, which are required. Then, in the cloned folder:
+You need [Rust](https://rustup.rs).
 
-```powershell
-cargo run --release            # builds and starts the tray app
-```
+- **Windows:** `cargo build --release`, then start `target\release\abrakeydabra.exe`.
+- **Mac:** `scripts/bundle-mac.sh` makes `dist/Abrakeydabra.app`. Such a build must be
+  allowed under *Accessibility* and paired again after every rebuild.
 
-The programs end up in `target\release`: `abrakeydabra.exe` (tray) and
-`abra.exe` (terminal). Or skip building: every push to `main` is built by GitHub,
-and the result is under *Actions > latest run > Abrakeydabra-windows*.
-
-**On a Mac.**
-
-```sh
-scripts/bundle-mac.sh          # makes dist/Abrakeydabra.app
-```
-
-A Mac build without a Developer ID certificate must be allowed under
-*Accessibility* again after every rebuild, and paired again.
-
-To build the Windows programs on a Mac:
-
-```sh
-brew install mingw-w64 && rustup target add x86_64-pc-windows-gnu
-cargo build --release --target x86_64-pc-windows-gnu
-```
-
-Programs built this way also need `WebView2Loader.dll` next to them. It is in
-`target/x86_64-pc-windows-gnu/release/build/webview2-com-sys/*/out/x64`. Builds made
-on Windows do not need it.
-
-**The panel.** Open `ui/index.html` in a browser. It shows the panel on a pretend Mac
-and a pretend PC that react to each other. Refresh to see a change to `ui/panel.css` or
-`ui/panel.js`; there is nothing to build. The app contains the same files.
-
-**Two copies on one computer**, without giving either the keyboard. These switches do
-not exist in release builds:
-
-```sh
-ABRA_CAPTURE=off ABRA_ROLE=listen ABRA_DIR=/tmp/a cargo run
-ABRA_CAPTURE=off ABRA_ROLE=dial   ABRA_DIR=/tmp/b cargo run
-```
-
-**Tests.**
-
-```sh
-cargo test --workspace
-cargo test -p abrakeydabra -- --ignored    # uses the real keyboard; hands off while it runs
-cargo run --example icons                  # redraws the icons after a design change
-```
+More about building, testing and trying the design in a browser is in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Not there yet
 
@@ -129,10 +87,15 @@ cargo run --example icons                  # redraws the icons after a design ch
 - Brightness and media keys, three-finger gestures, pinch
 - Installers, more than two machines
 
-How and why it works: [docs/how-it-works.md](docs/how-it-works.md)
+## Take part
+
+Bug reports, ideas and pull requests are welcome. Trying it on more keyboards, mice and
+Windows versions helps most right now. Start with [CONTRIBUTING.md](CONTRIBUTING.md);
+[docs/how-it-works.md](docs/how-it-works.md) explains how it is built and why.
 
 Found a security problem? [Report it privately](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE). The icons in the panel are from [Phosphor](https://phosphoricons.com), also MIT.
+[MIT](LICENSE). The Windows app contains the [Inter](https://rsms.me/inter/) typeface,
+under the [SIL Open Font License](https://openfontlicense.org).

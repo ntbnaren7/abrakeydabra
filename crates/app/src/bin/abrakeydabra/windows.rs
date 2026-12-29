@@ -3,6 +3,7 @@
 use anyhow::{Result, bail};
 use std::path::Path;
 use std::ptr::null_mut;
+use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event_loop::EventLoop;
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Window, WindowBuilder};
@@ -71,7 +72,12 @@ pub fn hide(window: &Window) {
     unsafe { ShowWindow(native(window), SW_HIDE) };
 }
 
-pub fn reshaped(_: &Window) {}
+/// In real pixels. Always at once: the page would not keep up with a window
+/// that changes a little at a time.
+pub fn place(window: &Window, (x, y, w, h): (f64, f64, f64, f64), _gently: bool) {
+    window.set_inner_size(PhysicalSize::new(w, h));
+    window.set_outer_position(PhysicalPosition::new(x, y));
+}
 
 pub fn in_front(window: &Window) -> bool {
     unsafe { GetForegroundWindow() == native(window) }

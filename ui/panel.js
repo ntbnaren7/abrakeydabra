@@ -23,39 +23,41 @@
 //        browse true/false (the list of computers is on screen or not)
 
 const SPEEDS = [['Slowest', 0.5], ['Slower', 0.75], ['Normal', 1], ['Faster', 1.5], ['Fastest', 2]]
-const deviceIcon = os => icon(os === 'mac' ? 'laptop' : 'desktop')
+/// How tall the picture on top is, for each of its shapes.
+const TALL = { home: 196, pair: 156, near: 132, strip: 52 }
 
 function mountPanel(root, send) {
-  const item = (id, name, words = '') => `<button type="button" class="item" data-id="${id}">${icon(name)}<span data-id="${id}-text">${words}</span></button>`
-  const round = (id, name, words) => `<button type="button" class="round" data-id="${id}" title="${words}" aria-label="${words}">${icon(name)}</button>`
+  const row = (id, words = '', sign = '') => `<button type="button" class="row" data-id="${id}"><span data-id="${id}-text">${words}</span>${sign && icon(sign)}</button>`
   const push = (id, words = '', more = '') => `<button type="button" class="push ${more}" data-id="${id}">${words}</button>`
+  const toggle = id => `<label class="row"><span data-id="${id}-text"></span><input type="checkbox" role="switch" data-id="${id}"></label>`
+  const gear = '<button type="button" class="round" data-do="settings" title="Settings" aria-label="Settings">' + icon('settings') + '</button>'
   const half = side => `<button type="button" class="half" data-side="${side}" data-id="${side}"><span class="plane" data-id="${side}-plane">${['night', 'day'].map(c => `<i class="${c}">${'<b></b>'.repeat(4)}</i>`).join('')}</span><span class="word" data-id="${side}-word"></span></button>`
-  const arrow = id => `<span class="arrow" data-id="${id}" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5.500 2.500V19.200L9.600 15.300L12.300 21.400L15.300 20.100L12.600 14.100H18Z"/></svg><em data-id="${id}-tag"></em></span>`
-  const speed = (name, words) => `<label class="speed" data-id="${name}-bar"><span>${words}</span><output data-id="${name}-text"></output><input type="range" min="0" max="4" step="1" data-id="${name}" aria-label="${words}"></label>`
-  const notice = id => `<p class="notice" data-id="${id}" role="alert">${icon('warning-circle')}<span></span></p>`
+  const arrow = id => `<span class="arrow" data-id="${id}" aria-hidden="true"><i data-id="${id}-pointer"></i><em data-id="${id}-tag"></em></span>`
+  const speed = (name, words) => `<label class="speed"><span>${words}</span><input type="range" min="0" max="4" step="1" data-id="${name}" aria-label="${words}"><output data-id="${name}-text"></output></label>`
+  const notice = id => `<p class="notice" data-id="${id}" role="alert">${icon('warning')}<span></span></p>`
 
   root.classList.add('panel')
   root.innerHTML = `
     <div class="stage" data-id="stage">
       ${half('left')}${half('right')}${arrow('theirs')}${arrow('mine')}
       <output class="number" data-id="number"><span data-id="number-left"></span> <span data-id="number-right"></span></output>
-      <header class="strip" data-id="strip"><button type="button" class="back" data-id="back" aria-label="Back">${icon('caret-left')}</button><h2 data-id="title"></h2></header>
+      <header class="strip" data-id="strip"><button type="button" class="back" data-id="back" aria-label="Back">${icon('back')}</button><h2 data-id="title"></h2></header>
     </div>
     <div class="view home">
-      <div class="foot"><span><b data-id="status"></b><small data-id="detail"></small></span>${round('open-settings', 'gear-six', 'Settings')}${round('quit', 'power', 'Quit')}</div>
+      <div class="foot"><span><b data-id="status"></b><small data-id="detail"></small></span>${gear}</div>
       ${notice('problem')}
     </div>
     <div class="view permission">
       <h2 data-id="permission-title"></h2>
       <p class="hint" data-id="permission-text"></p>
-      <ul data-id="permission-list"><li>${icon('cursor-click')}Accessibility</li><li>${icon('keyboard')}Input Monitoring</li></ul>
-      <div class="foot">${push('permission', 'Open System Settings', 'primary')}${round('permission-quit', 'power', 'Quit')}</div>
+      <div class="group" data-id="permission-list"><span>Accessibility</span><span>Input Monitoring</span></div>
+      <div class="foot">${push('permission', 'Open System Settings', 'primary')}${gear}</div>
     </div>
     <div class="view nearby">
-      <div class="found" data-id="found"></div>
-      <p class="searching" data-id="searching">Open Abrakeydabra on your other computer.</p>
+      <div class="group found" data-id="found"></div>
+      <p class="searching" data-id="searching">${icon('busy')}Open Abrakeydabra on your other computer</p>
       ${notice('error')}
-      <div class="foot"><span>${item('by-address', 'network')}</span>${round('nearby-quit', 'power', 'Quit')}</div>
+      <div class="foot"><button type="button" class="link" data-id="by-address"></button>${gear}</div>
     </div>
     <div class="view asking">
       <h2 data-id="ask-title"></h2>
@@ -71,18 +73,25 @@ function mountPanel(root, send) {
     </form>
     <div class="view settings">
       <h3 data-id="group"></h3>
-      ${speed('pointer', 'Pointer speed')}${speed('scroll', 'Scroll speed')}
-      <label class="row"><span data-id="swap-text"></span><input type="checkbox" data-id="swap"></label>
-      <label class="row"><span data-id="login-text"></span><input type="checkbox" data-id="login"></label>
-      <div class="items">${item('other', 'plus', 'Connect another computer')}${item('forget', 'link-break')}${item('file', 'file-text', 'Open settings file')}${item('log', 'list-magnifying-glass', 'Show log')}</div>
+      <div class="group">${speed('pointer', 'Pointer Speed')}${speed('scroll', 'Scroll Speed')}${toggle('swap')}</div>
+      <div class="group">${toggle('login')}${row('other', 'Connect Another Computer', 'next')}${row('forget')}</div>
+      <div class="group">${row('file', 'Settings File', 'open')}${row('log', 'Log', 'open')}${row('quit', 'Quit Abrakeydabra')}</div>
     </div>`
 
   const el = {}
   root.querySelectorAll('[data-id]').forEach(e => (el[e.dataset.id] = e))
   const text = (id, value) => { if (el[id].textContent !== value) el[id].textContent = value }
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  /// New words for old ones fade in, so that a change is seen but not jumpy.
+  const reword = (id, value) => {
+    if (el[id].textContent === value) return
+    if (el[id].textContent && !calm.matches) el[id].animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' })
+    el[id].textContent = value
+  }
   const warn = (id, words) => { el[id].hidden = !words; el[id].querySelector('span').textContent = words || '' }
 
   let state = {}
+  let drawnView = '', height = 0
   let view = 'home' // what the user opened: home, nearby, address or settings
   let drawnFound = '', browsing = false, question = '', forgetting = false
 
@@ -103,6 +112,11 @@ function mountPanel(root, send) {
     const showing = pairing ? 'asking' : !s.capturing && view !== 'settings' ? 'permission' : s.link === 'nearby' && view === 'home' ? 'nearby' : view
 
     Object.assign(root.dataset, { os: s.os, theme: s.theme })
+    if (drawnView !== showing) {
+      const deep = v => ['home', 'nearby', 'settings', 'address'].indexOf(v)
+      root.dataset.way = deep(showing) < 0 || deep(drawnView) < 0 ? 'up' : deep(showing) > deep(drawnView) ? 'in' : 'back'
+      drawnView = showing
+    }
     for (const e of root.querySelectorAll('.view')) e.hidden = !e.classList.contains(showing)
     if (browsing !== (showing === 'nearby' || showing === 'address')) {
       browsing = !browsing
@@ -110,8 +124,8 @@ function mountPanel(root, send) {
     }
 
     const keys = hotkeyText(s.hotkey, mac)
-    text('status', !live ? peer : s.controlling ? `Controlling ${peer}` : s.controlled ? `Controlled by ${peer}` : peer)
-    text('detail', !live ? (s.problem ? 'Can’t connect' : 'Not found on this network') : `${keys} to ${s.controlling ? 'come back' : 'switch'}`)
+    reword('status', !live ? peer : s.controlling ? `Controlling ${peer}` : s.controlled ? `Controlled by ${peer}` : peer)
+    reword('detail', !live ? (s.problem ? 'Can’t connect' : 'Not found on this network') : `${keys} to ${s.controlling ? 'come back' : 'switch'}`)
     warn('problem', s.link === 'waiting' && s.problem)
     drawStage(showing, live)
 
@@ -127,7 +141,7 @@ function mountPanel(root, send) {
     }
     el.searching.hidden = found.length > 0
     warn('error', s.error)
-    text('by-address-text', s.dials ? 'Enter an address' : 'Show this Mac’s address')
+    text('by-address', s.dials ? 'Enter an Address' : 'Show This Mac’s Address')
 
     if (question !== s.link) {
       question = s.link
@@ -142,14 +156,14 @@ function mountPanel(root, send) {
         confirm: [`Is this number on ${peer}?`, 'Look at its screen and compare.', 'If not, another computer may be posing as it.', 'Cancel', 'It Matches'],
         asking: [s.number ? `Waiting for ${peer}` : `Calling ${peer}`, s.number ? 'Choose Allow there to finish.' : 'This takes a few seconds.', '', 'Cancel', ''],
       }[s.link]
-      text('ask-title', title)
-      text('ask-text', warning ? `${body} ${warning}` : body)
+      reword('ask-title', title)
+      reword('ask-text', warning ? `${body} ${warning}` : body)
       text('no', no)
       text('yes', yes)
       el.yes.hidden = !yes
     }
 
-    text('address-text', s.dials ? 'On the Mac, choose “Show this Mac’s address” and enter it here.' : 'On the PC, choose “Enter an address” and type:')
+    text('address-text', s.dials ? 'On the Mac, choose “Show This Mac’s Address” and enter it here.' : 'On the PC, choose “Enter an Address” and type:')
     text('my-address', s.address || 'Not on a network')
     el['my-address'].hidden = s.dials
     el.address.hidden = el['address-actions'].hidden = !s.dials
@@ -157,28 +171,41 @@ function mountPanel(root, send) {
     warn('address-error', s.dials && s.error)
 
     el.forget.hidden = !s.known
-    text('forget-text', forgetting ? 'Click again to forget' : `Forget ${short(s.known || '')}`)
+    reword('forget-text', forgetting ? 'Click Again to Forget' : `Forget ${short(s.known || '')}`)
     el.forget.classList.toggle('bad', forgetting)
     text('group', `When ${short(s.known || '') || 'the other computer'} controls ${here}`)
     text('swap-text', mac ? 'Swap Command and Ctrl' : 'Swap Ctrl and Command')
-    text('login-text', mac ? 'Open at login' : 'Start with Windows')
+    text('login-text', mac ? 'Open at Login' : 'Start with Windows')
     el.swap.checked = s.swap
     el.login.checked = s.login
     for (const name of ['pointer', 'scroll']) {
       const near = SPEEDS.reduce((a, b, i) => (Math.abs(b[1] - s[name]) < Math.abs(SPEEDS[a][1] - s[name]) ? i : a), 0)
       el[name].value = near
-      el[`${name}-bar`].style.setProperty('--at', (near + 1) / 5)
-      el[`${name}-bar`].toggleAttribute('data-full', near === 4)
+      el[name].style.setProperty('--at', near / 4)
       // The settings file allows values between the steps.
       text(`${name}-text`, SPEEDS[near][1] === s[name] ? SPEEDS[near][0] : `${s[name]}×`)
     }
+    fit()
+  }
+
+  /// The window is as tall as what it shows. Asks for where that ends up, not
+  /// for where a movement towards it is right now.
+  function fit() {
+    const now = root.querySelector('.view:not([hidden])')
+    if (!now.offsetHeight) return // not on screen
+    const tall = TALL[el.stage.dataset.shape]
+    root.style.setProperty('--tall', `${tall}px`)
+    if (height === tall + now.offsetHeight) return
+    height = tall + now.offsetHeight
+    root.style.setProperty('--height', `${height}px`)
+    send('height', height)
   }
 
   /// The two halves: whose keyboard is where, and who is there at all.
   function drawStage(showing, live) {
     const s = state
     const found = s.nearby || []
-    const strip = { settings: 'Settings', address: 'Connect by address', nearby: s.link === 'nearby' ? '' : 'Nearby computers' }[showing] || ''
+    const strip = { settings: 'Settings', address: 'Connect by Address', nearby: s.link === 'nearby' ? '' : 'Nearby Computers' }[showing] || ''
     const shape = strip ? 'strip' : showing === 'asking' ? 'pair' : showing === 'nearby' ? 'near' : 'home'
     const here = s.os
     const there = (showing === 'nearby' && found[0]?.os) || (here === 'mac' ? 'windows' : 'mac')
@@ -191,7 +218,7 @@ function mountPanel(root, send) {
     el.stage.style.setProperty('--to', `${mine === 'left' ? share : 100 - share}%`)
     el.stage.classList.toggle('apart', !live && shape !== 'strip')
     el.strip.hidden = !strip
-    text('title', strip)
+    if (strip) text('title', strip)
 
     for (const [side, os] of [[mine, here], [other, there]]) {
       const own = side === mine
@@ -212,7 +239,8 @@ function mountPanel(root, send) {
     // The middle of the half that a pointer is in, and a little aside for a guest.
     const middle = side => (side === 'left' ? '(var(--seam) / 2)' : '((100% + var(--seam)) / 2)')
     const put = (id, os, side, more, aside = 0) => {
-      el[id].className = `arrow ${os} ${more}`
+      el[id].className = `arrow ${more}`
+      if (el[id].dataset.os !== os) el[`${id}-pointer`].innerHTML = pointer(el[id].dataset.os = os)
       el[id].style.setProperty('--x', `calc(${middle(side)} + ${aside}px)`)
       el[id].style.top = more === 'guest' ? '54%' : side === lit ? '42%' : '36%'
     }
@@ -238,7 +266,7 @@ function mountPanel(root, send) {
   el.permission.onclick = () => send('permission')
   el.yes.onclick = () => send('allow')
   el.no.onclick = () => send(state.link === 'asking' ? 'cancel' : 'refuse')
-  el['open-settings'].onclick = () => go('settings')
+  root.querySelectorAll('[data-do=settings]').forEach(b => (b.onclick = () => go('settings')))
   el.back.onclick = () => go(view !== 'address' || state.link === 'nearby' ? 'home' : 'nearby')
   el['by-address'].onclick = () => go('address')
   el.address.oninput = draw
@@ -252,7 +280,7 @@ function mountPanel(root, send) {
     forgetting = !forgetting
     draw()
   }
-  el.quit.onclick = el['permission-quit'].onclick = el['nearby-quit'].onclick = () => send('quit')
+  el.quit.onclick = () => send('quit')
   el.file.onclick = () => send('settings-file')
   el.log.onclick = () => send('log')
   for (const name of ['swap', 'login']) el[name].onchange = e => send('set', { [name]: e.target.checked })
@@ -260,8 +288,11 @@ function mountPanel(root, send) {
 
   addEventListener('keydown', e => { if (e.key === 'Escape') send('close') })
 
+  document.fonts.ready.then(() => state.os && fit())
+
   return {
     show: go,
+    fit,
     update(next) {
       const before = state.link
       state = { ...next }
