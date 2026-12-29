@@ -54,6 +54,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo build --release --locked
 
+      - name: Check that it starts on a new Windows
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          # Text in the file, one byte per letter: the names of the libraries it needs.
+          $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$PWD\target\release\abrakeydabra.exe"))
+          $extra = [regex]::Matches($text, '(?i)(vcruntime|msvcp|api-ms-win-crt)[\w-]*\.dll') | ForEach-Object Value | Sort-Object -Unique
+          if ($extra) { throw "The app needs files that a new Windows may not have: $extra" }
+
       - name: Take a picture of the first launch
         if: ${{ !cancelled() }}
         shell: pwsh
