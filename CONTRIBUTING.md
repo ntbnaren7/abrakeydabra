@@ -131,6 +131,9 @@ and pointer. Keep your hands off both while it runs:
 cargo test -p abrakeydabra --lib -- --ignored
 ```
 
+On a Windows PC, [one script](docs/check-windows.md) runs all of this and measures memory,
+processor and delay. The same page lists what to try by hand with a Mac next to it.
+
 After a change to the logo, `cargo run --example icons` redraws the icon files.
 
 GitHub runs the checks on Windows for every pull request, including real input and a
