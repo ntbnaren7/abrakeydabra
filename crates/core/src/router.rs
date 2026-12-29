@@ -120,7 +120,7 @@ impl Router {
         }
 
         if key == self.hotkey.key {
-            self.forget_stale_keys(key);
+            self.forget_stale_keys();
         }
         if self.keys[slot].is_none() {
             let held = (0..=u8::MAX).filter(|k| self.keys[*k as usize].is_some()).collect();
@@ -237,13 +237,15 @@ impl Router {
 
     /// We can miss a release: lock screens, UAC prompts and password fields
     /// all hide input from hooks. Ask the OS about keys we think are held here.
+    /// That includes the hotkey's own key: if it seemed held, its next press would
+    /// look like auto-repeat and do nothing.
     ///
     /// Only `Local` keys can be checked. Windows does not record keys that a
     /// hook swallowed, so it would wrongly report every `Remote` key as up, and
     /// the hotkey that brings you home would never match.
-    fn forget_stale_keys(&mut self, except: Usage) {
+    fn forget_stale_keys(&mut self) {
         for k in 0..=u8::MAX {
-            if k != except && self.keys[k as usize] == Some(Route::Local) && !self.local.is_down(k) {
+            if self.keys[k as usize] == Some(Route::Local) && !self.local.is_down(k) {
                 self.keys[k as usize] = None;
             }
         }
@@ -392,6 +394,25 @@ mod tests {
         r.sent();
         assert_eq!(r.key(0x0F, true), Verdict::Swallow); // L now goes to the peer
         assert_eq!(r.sent(), vec![Message::Keys(vec![0x0F])]);
+    }
+
+    #[test]
+    fn hotkey_survives_a_missed_release_of_its_own_key() {
+        let mut r = Rig::new();
+        r.key(SPACE, true);
+        r.state.lock().unwrap().down = KeySet::default();
+        r.press_hotkey();
+        assert!(r.router.is_controlling());
+    }
+
+    #[test]
+    fn a_held_space_does_not_switch() {
+        let mut r = Rig::new();
+        r.key(SPACE, true);
+        r.key(L_CTRL, true);
+        r.key(L_ALT, true);
+        assert_eq!(r.key(SPACE, true), Verdict::Pass); // auto-repeat
+        assert!(!r.router.is_controlling());
     }
 
     #[test]

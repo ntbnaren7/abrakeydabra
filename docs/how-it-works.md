@@ -68,7 +68,8 @@ OS removes the hooks and does the same.
 lock screen hides them from us. The obvious fix is asking the OS what is really
 held, but Windows does not record keys a hook swallowed, so it would report the
 hotkey's own Ctrl+Alt as "up" and you could never switch back. Hence only
-locally routed keys are checked.
+locally routed keys are checked. That includes Space itself: if it seemed held, the next
+press would look like auto-repeat, and the hotkey would do nothing once.
 
 ## 3. What is sent (`core/protocol.rs`, `core/keys.rs`)
 
