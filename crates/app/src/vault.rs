@@ -5,8 +5,10 @@
 //!
 //! * macOS: the login keychain. macOS marks each entry with the program that
 //!   made it, so ours cannot be read by others and theirs are not taken for
-//!   ours. Deleting ours is possible, and only unpairs. This matters, because a program without the Accessibility
-//!   permission could otherwise borrow ours by adding itself as a trusted peer.
+//!   ours. Deleting ours is possible, and only unpairs. This matters, because a
+//!   program without the Accessibility permission could otherwise borrow ours by
+//!   adding itself as a trusted peer. In the downloads, a helper that is the same
+//!   in every version makes the entry, so that updates can read it: see `helper`.
 //! * Windows: a file encrypted for this user (DPAPI). That protects copies and
 //!   backups of it, and keeps other users out. It cannot stop a program running
 //!   as the same user, but such a program may already control the keyboard.
@@ -66,8 +68,12 @@ fn read_file(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
 }
 
 #[cfg(target_os = "macos")]
+mod helper;
+
+#[cfg(target_os = "macos")]
 mod store {
     use super::*;
+    use security_framework::base::Error;
     use security_framework::item::{ItemClass, ItemSearchOptions, Reference, SearchResult};
     use security_framework::os::macos::keychain::SecKeychain;
     use std::ffi::{CStr, OsStr};
@@ -99,12 +105,23 @@ mod store {
         Ok(SecKeychain::open(path)?)
     }
 
+    /// Asks for the password only if it is locked. In a locked one, our entry looks
+    /// like one of another program and can still be deleted.
+    fn unlocked() -> Result<SecKeychain> {
+        let mut keychain = login()?;
+        keychain.unlock(None)?;
+        Ok(keychain)
+    }
+
     pub fn read(owner: Owner) -> Result<Option<Vec<u8>>> {
         match plain_file(owner) {
             Some(file) => read_file(&file),
             None => {
-                let mut keychain = login()?;
-                keychain.unlock(None)?; // asks for the password only if it is locked
+                let keychain = unlocked()?;
+                if owner == Owner::App && helper::exists() {
+                    let answer = helper::ask(None)?;
+                    return found(answer.status, answer.bytes);
+                }
                 read_from(&keychain, service(owner))
             }
         }
@@ -113,24 +130,37 @@ mod store {
     pub fn write(owner: Owner, bytes: &[u8]) -> Result<()> {
         match plain_file(owner) {
             Some(file) => Ok(std::fs::write(file, bytes)?),
-            None => write_to(&login()?, service(owner), bytes),
+            None if owner == Owner::App && helper::exists() => {
+                unlocked()?;
+                let status = helper::ask(Some(bytes))?.status;
+                anyhow::ensure!(status == 0, "could not save to the keychain: {}", Error::from_code(status));
+                Ok(())
+            }
+            None => write_to(&unlocked()?, service(owner), bytes),
         }
     }
 
     pub fn read_from(keychain: &SecKeychain, service: &str) -> Result<Option<Vec<u8>>> {
         // For an entry made by another program, macOS would ask the person for
-        // their password to let us in. Nobody can judge that question, so do not
-        // ask, and start over instead: unpaired is always safe. This also happens
-        // after an update that is not signed with the same Developer ID.
+        // their password to let us in. Nobody can judge that question, so do not ask.
         let _silent = SecKeychain::disable_user_interaction()?;
         match keychain.find_generic_password(service, ACCOUNT) {
-            Ok((bytes, _)) => Ok(Some(bytes.to_vec())),
-            Err(e) if e.code() == NOT_FOUND => Ok(None),
-            Err(e) if e.code() == NOT_OURS => {
+            Ok((bytes, _)) => found(0, bytes.to_vec()),
+            Err(e) => found(e.code(), Vec::new()),
+        }
+    }
+
+    /// An entry that is not ours counts as none: unpaired is always safe. This also
+    /// happens after an update of an app without the helper.
+    fn found(status: i32, bytes: Vec<u8>) -> Result<Option<Vec<u8>>> {
+        match status {
+            0 => Ok(Some(bytes)),
+            NOT_FOUND => Ok(None),
+            NOT_OURS => {
                 log::warn!("the keychain entry was made by another program or build; starting unpaired");
                 Ok(None)
             }
-            Err(e) => Err(e).context("macOS did not let Abrakeydabra read its key in the keychain"),
+            _ => Err(Error::from_code(status)).context("macOS did not let Abrakeydabra read its key in the keychain"),
         }
     }
 

@@ -725,6 +725,22 @@ mod tests {
         };
         let position = || CGEvent::new(source.clone()).unwrap().location();
 
+        // Modifiers added to a key that is already held are no hotkey.
+        let (ctrl, alt) = (0x40001, 0x80020);
+        press(0x6E, true, 0);
+        press(L_CTRL, true, ctrl);
+        press(L_ALT, true, ctrl | alt);
+        press(0x6E, true, ctrl | alt); // auto-repeat
+        settle();
+        assert!(!router.lock().unwrap().is_controlling(), "a held key switched");
+        press(L_ALT, false, ctrl);
+        press(L_CTRL, false, 0);
+
+        // Our own mark hides this release from the tap, like a password field would.
+        // The hotkey must work all the same.
+        let mut input = Input::new().unwrap();
+        input.key(0x6E, false, false);
+        settle();
         hotkey_press();
         assert!(router.lock().unwrap().is_controlling(), "hotkey was not seen");
         assert_eq!(rx.try_iter().next(), Some(Message::Enter));
@@ -744,7 +760,6 @@ mod tests {
         assert!(seen.contains(&Message::Scroll { dx: -6.0, dy: 15.0 }), "scroll not captured: {seen:?}");
 
         // Our own injected events pass through untouched instead of echoing.
-        let mut input = Input::new().unwrap();
         input.key(0x6C, true, false); // F17
         input.key(0x6C, false, false);
         settle();

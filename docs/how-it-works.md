@@ -268,9 +268,19 @@ that with what macOS says about each key.
 **Permissions and signatures.** macOS ties the Accessibility permission to an
 app's signature. The downloads are signed with a certificate the project made itself. It
 does not remove the warning on the first start, but a new version is seen as the same app
-and keeps the permission. A build without it counts as a new app each time. The keychain is
-stricter: without a paid Developer ID it ties our entry to the exact build. So after every
-update the two computers must be connected again.
+and keeps the permission. A build without it counts as a new app each time.
+
+**A helper that never changes** (`mac/key/`, `app/vault/helper.rs`). The keychain is
+stricter than the permission: without a paid Developer ID it ties an entry to the exact build
+that made it. In 0.1.0 the two computers had to be connected again after every update. Now a
+small program inside the app makes the entry. Every version contains the same finished copy, so
+for the keychain nothing changes. It starts when the app needs the key and quits 15 seconds later.
+
+Any program can start a copy of the helper, so it must know who is asking. macOS compares the
+signature of the sender with the app's certificate, for every message. The app checks the helper
+in the same way. Without that, someone could copy the app, swap the helper in it, and have
+it name a computer to trust. *A file would have been simpler*, but any program could write to it.
+The helper is only in the downloads. In a build of your own, the app makes the entry itself.
 
 **The panel is a web page** (`ui/`). `panel.js` and `panel.css` draw it from a state
 object and report clicks. They know nothing about keyboards or networks. In a
