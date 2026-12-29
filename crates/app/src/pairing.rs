@@ -11,7 +11,7 @@ use abrakeydabra_core::protocol::{PairMessage, VERSION};
 use abrakeydabra_core::secure::{self, PublicKey, Role, SecureReader, SecureWriter};
 use abrakeydabra_core::session::tune;
 use anyhow::{Context, Result, bail};
-use std::net::{IpAddr, TcpStream};
+use std::net::{IpAddr, Shutdown, TcpStream};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
@@ -263,6 +263,15 @@ impl Shared {
                 Ok(Say::Mine(false)) => {
                     self.state().quiet_until = Some(Instant::now() + QUIET);
                     writer.write(&[PairMessage::Refuse])?;
+                    // Only stop talking, and listen until they hang up. Their
+                    // "Allow" may be on its way, and when it finds nobody,
+                    // Windows takes back our answer before they have read it.
+                    let _ = writer.stream().shutdown(Shutdown::Write);
+                    let end = Instant::now() + Duration::from_secs(1);
+                    while !matches!(
+                        answers.recv_timeout(end.saturating_duration_since(Instant::now())),
+                        Ok(Say::Gone) | Err(_)
+                    ) {}
                     return Ok(false);
                 }
                 Ok(Say::Theirs(true)) => theirs = true,

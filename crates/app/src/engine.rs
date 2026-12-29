@@ -410,7 +410,11 @@ impl Engine {
     /// Stop trusting the paired computer.
     pub fn forget(&self) -> Result<()> {
         if self.shared.router.lock().unwrap().forget() {
-            thread::sleep(Duration::from_millis(100)); // let it get there
+            // They hang up when they have read it. Doing so first could lose it.
+            let end = Instant::now() + Duration::from_millis(500);
+            while self.shared.state().connected.is_some() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(5));
+            }
         }
         {
             let mut state = self.shared.state();
