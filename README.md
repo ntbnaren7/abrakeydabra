@@ -42,7 +42,7 @@
 
 | | First start | Then |
 | --- | --- | --- |
-| **Mac** | *System Settings › Privacy & Security ›* **Open Anyway** | Allow *Accessibility*, *Input Monitoring* and your local network |
+| **Mac** | Move it to *Applications* and open it. Then *System Settings › Privacy & Security ›* **Open Anyway** | Allow *Accessibility*, *Input Monitoring* and your local network |
 | **Windows** | **More info › Run anyway** | Find the icon next to the clock, maybe behind the `^` |
 
 **2. Click Connect** on either one, and compare the numbers. You do this once.
