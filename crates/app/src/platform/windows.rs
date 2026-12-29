@@ -361,6 +361,12 @@ mod tests {
             settle();
         };
 
+        // Our own mark hides this release from the hooks, like the lock screen would.
+        // The hotkey must work all the same.
+        let mut input = Input::new().unwrap();
+        press(0x6E, true);
+        input.key(0x6E, false, false);
+        settle();
         press_hotkey();
         assert!(router.lock().unwrap().is_controlling(), "hotkey was not seen");
         assert_eq!(rx.try_iter().next(), Some(Message::Enter));
@@ -383,7 +389,6 @@ mod tests {
         assert_eq!((now.x, now.y), (parked.x, parked.y), "the local pointer moved");
 
         // What we inject must not be captured again.
-        let mut input = Input::new().unwrap();
         input.key(0x6C, true, false); // F17
         assert!(Local::default().is_down(0x6C), "injected key did not reach Windows");
         input.key(0x6C, false, false);
