@@ -77,9 +77,9 @@
 <summary><b>It stopped working after an update</b></summary>
 <br>
 
-Connect the two computers once more. A new version on the Mac cannot read what the old one kept in the keychain, and starts without the connection.
+After the step from 0.1.0 to a newer version, connect the two computers once more. From then on, the Mac keeps the connection when you update.
 
-If you build the app yourself, macOS also takes each build for a new app. The old switch still looks on, but belongs to the old build. Quit Abrakeydabra, remove it with the minus button under *Accessibility*, and under *Input Monitoring* if it is there. Then open it and allow *Accessibility* again.
+If you build the app yourself, macOS takes each build for a new app, and you connect again each time. The old switch still looks on, but belongs to the old build. Quit Abrakeydabra, remove it with the minus button under *Accessibility*, and under *Input Monitoring* if it is there. Then open it and allow *Accessibility* again.
 
 </details>
 

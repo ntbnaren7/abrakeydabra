@@ -409,6 +409,12 @@ fn handle(router: &mut Router, kind: CGEventType, event: &CGEvent) -> Verdict {
                 (FlagsChanged, None) => return Verdict::Pass,
                 _ => matches!(kind, KeyDown),
             };
+            // A held key repeats with a mark. A press without it is a new one, so if the
+            // key still seems held, its release was hidden from us. `is_down` cannot tell:
+            // macOS already counts this press.
+            if matches!(kind, KeyDown) && int(EventField::KEYBOARD_EVENT_AUTOREPEAT) == 0 {
+                router.on_key(key, false);
+            }
             router.on_key(key, down)
         }
         LeftMouseDown => router.on_button(0, true),
@@ -705,19 +711,22 @@ mod tests {
 
         // Events without our mark look like a physical keyboard to the tap.
         let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState).unwrap();
-        let press = |key: Usage, down: bool, flags: u64| {
+        let post = |key: Usage, down: bool, flags: u64, repeat: bool| {
             let e = CGEvent::new_keyboard_event(source.clone(), to_mac(key).unwrap(), down).unwrap();
             if is_modifier(key) {
                 e.set_type(CGEventType::FlagsChanged);
             }
             e.set_flags(CGEventFlags::from_bits_retain(flags));
+            e.set_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT, repeat as i64);
             e.post(CGEventTapLocation::HID);
         };
+        let press = |key, down, flags| post(key, down, flags, false);
         let hotkey_press = || {
             let (ctrl, alt) = (0x40001, 0x80020);
             press(L_CTRL, true, ctrl);
             press(L_ALT, true, ctrl | alt);
             press(0x6E, true, ctrl | alt);
+            settle(); // like a person: macOS says which keys are held now, not at the press
             press(0x6E, false, ctrl | alt);
             press(L_ALT, false, ctrl);
             press(L_CTRL, false, 0);
@@ -725,6 +734,22 @@ mod tests {
         };
         let position = || CGEvent::new(source.clone()).unwrap().location();
 
+        // Modifiers added to a key that is already held are no hotkey.
+        let (ctrl, alt) = (0x40001, 0x80020);
+        press(0x6E, true, 0);
+        press(L_CTRL, true, ctrl);
+        press(L_ALT, true, ctrl | alt);
+        post(0x6E, true, ctrl | alt, true);
+        settle();
+        assert!(!router.lock().unwrap().is_controlling(), "a held key switched");
+        press(L_ALT, false, ctrl);
+        press(L_CTRL, false, 0);
+
+        // Our own mark hides this release from the tap, like a password field would.
+        // The hotkey must work all the same.
+        let mut input = Input::new().unwrap();
+        input.key(0x6E, false, false);
+        settle();
         hotkey_press();
         assert!(router.lock().unwrap().is_controlling(), "hotkey was not seen");
         assert_eq!(rx.try_iter().next(), Some(Message::Enter));
@@ -744,7 +769,6 @@ mod tests {
         assert!(seen.contains(&Message::Scroll { dx: -6.0, dy: 15.0 }), "scroll not captured: {seen:?}");
 
         // Our own injected events pass through untouched instead of echoing.
-        let mut input = Input::new().unwrap();
         input.key(0x6C, true, false); // F17
         input.key(0x6C, false, false);
         settle();

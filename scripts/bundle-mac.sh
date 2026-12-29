@@ -34,5 +34,6 @@ PLIST
 # permission and the keychain entry to this exact build, so after a rebuild the
 # permission must be granted again and the computers paired again.
 # Set SIGN_ID to a certificate of your own to keep the permission, or to a Developer ID to keep both.
+# The downloads keep both with a helper that answers only them: see mac/key/key.c.
 codesign --force --options runtime --sign "${SIGN_ID:--}" "$app"
 echo "built $app"
