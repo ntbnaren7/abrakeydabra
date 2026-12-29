@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<defs>
+  <linearGradient id="t-body" x2=".6" y2="1"><stop stop-color="#7c8292"/><stop offset=".5" stop-color="#3a3d48"/><stop offset="1" stop-color="#14151a"/></linearGradient>
+  <linearGradient id="t-edge" x2=".4" y2="1"><stop stop-color="#fff" stop-opacity=".85"/><stop offset=".6" stop-color="#fff" stop-opacity=".08"/></linearGradient>
+  <linearGradient id="t-pane" x2=".55" y2="1"><stop stop-color="#7fe0ff" stop-opacity=".86"/><stop offset=".5" stop-color="#239afc" stop-opacity=".9"/><stop offset="1" stop-color="#0b4bd2"/></linearGradient>
+  <linearGradient id="t-rim" x2=".45" y2="1"><stop stop-color="#fff" stop-opacity=".95"/><stop offset=".4" stop-color="#fff" stop-opacity=".25"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient>
+  <linearGradient id="t-ink" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#d3e6ff"/></linearGradient>
+  <radialGradient id="t-glow" cx=".3" cy=".12" r=".75"><stop stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs>
+    <rect x="2" y="4" width="21" height="16.500" rx="4.800" fill="url(#t-body)"/><rect x="2.300" y="4.300" width="20.400" height="15.900" rx="4.500" fill="none" stroke="url(#t-edge)" stroke-width=".6"/>
+    <rect x="9.500" y="11" width="20.500" height="17" rx="4.800" fill="url(#t-pane)"/><rect x="9.500" y="11" width="20.500" height="17" rx="4.800" fill="url(#t-glow)"/><rect x="9.850" y="11.350" width="19.800" height="16.300" rx="4.450" fill="none" stroke="url(#t-rim)" stroke-width=".7"/>
+    <path d="M17.100 14.900c0-.5.600-.75.950-.4l6.300 6c.36.340.150.950-.35 1l-2.350.2 1.250 2.700c.13.300 0 .6-.28.730l-.98.450a.55.550 0 0 1-.73-.27l-1.260-2.730-1.600 1.550c-.35.330-.95.100-.95-.4Z" fill="url(#t-ink)"/>
+</svg>
