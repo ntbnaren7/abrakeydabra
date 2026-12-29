@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const from = process.argv[2]
-const names = ['laptop', 'desktop', 'keyboard', 'cursor-click', 'gear-six', 'power', 'caret-left', 'warning-circle', 'plus', 'link-break', 'file-text', 'list-magnifying-glass', 'network', 'spinner-gap']
+const names = ['laptop', 'desktop', 'keyboard', 'cursor-click', 'gear-six', 'power', 'caret-left', 'warning-circle', 'plus', 'link-break', 'file-text', 'list-magnifying-glass', 'network']
 const { version } = JSON.parse(readFileSync(`${from}/package.json`))
 const license = readFileSync(`${from}/LICENSE`, 'utf8').trim()
 const path = name => readFileSync(`${from}/assets/regular/${name}.svg`, 'utf8').match(/<path d="([^"]+)"/)[1]

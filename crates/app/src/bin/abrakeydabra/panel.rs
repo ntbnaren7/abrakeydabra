@@ -12,7 +12,7 @@ use tao::window::{Theme, Window, WindowBuilder};
 use tray_icon::TrayIcon;
 use wry::{WebContext, WebView, WebViewBuilder};
 
-const WIDTH: f64 = 300.0;
+const WIDTH: f64 = 320.0;
 const NOTE_HEIGHT: f64 = 38.0;
 const GAP: f64 = 8.0;
 

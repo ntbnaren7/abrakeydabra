@@ -145,6 +145,7 @@
   const noteTimers = {}
   function say(os, about, words) {
     const note = $(`#${os} .note`)
+    note.dataset.os = about
     note.innerHTML = `${deviceIcon(about)}<span></span>`
     note.querySelector('span').textContent = words
     note.classList.add('on')

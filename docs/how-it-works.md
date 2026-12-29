@@ -264,13 +264,28 @@ listening for "focus lost": on Windows that message already comes when the page
 the app you were in. The short "Controlling ..." note is the same window, made small,
 and never takes the keyboard.
 
-**It looks like a part of the system.** The panel is the list both systems already use
-to choose a sound output, with computers instead of speakers: the marked one has your
-keyboard, and clicking the other one switches. People know how it works before they
-read it. Each system gets its own type, corners, accent color and way of marking: macOS
-fills the icon, Windows puts a bar next to the row. *An earlier version had drawn
-laptops, glows and moving rings.* They were decoration, and made the important part, one
-click, harder to find.
+**The panel is the logo.** The logo joins two halves: a soft silver one for the Mac and
+a blue one, cut like a window, for Windows. The top of the panel is the same picture,
+made to work. Every part of it says something:
+
+- The half with your keyboard is lit and large. Clicking the other one switches: the
+  seam between them moves over and your pointer crosses it.
+- Each pointer looks as it does on its own system, black on a Mac and white on Windows.
+  When the other computer controls this one, its pointer comes over with a name on it.
+- The halves touch when the computers are connected and stand apart when they are not.
+- While pairing, the number is split over both. A half goes dark while you wait for it.
+
+The Mac is on the left on *both* computers, so both screens show the same picture.
+Below it are plain words and buttons, in each system's own type and corners. The
+sliders in the settings have a slanted seam as well.
+
+*Earlier versions:* one with drawn laptops, glows and moving rings, where the
+decoration hid the one important click, and one that copied the system's sound menu,
+which was clear but could have been any app.
+
+*How the seam moves* (`panel.css`): its place is one number, `--seam`. The halves, the
+words and the pointers all calculate their place from it, so animating that number
+moves everything together.
 
 **Icons** are from Phosphor (MIT license). `scripts/icons.mjs` copies the few in use
 into `ui/icons.js` together with the license, so nothing is loaded from the internet.

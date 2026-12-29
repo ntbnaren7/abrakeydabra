@@ -51,7 +51,7 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* Seen when you switch with the panel closed */
 .note { position: absolute; left: 50%; z-index: 4; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); padding: 9px 16px 9px 12px; border-radius: 12px;
-  background: rgb(24 24 29 / .92); color: #fff; font-size: 13px; font-weight: 500; white-space: nowrap; opacity: 0; border: 1px solid rgb(255 255 255 / .14); pointer-events: none; transition: opacity .2s, transform .35s cubic-bezier(.3, 1.4, .5, 1); box-shadow: 0 8px 28px rgb(0 0 0 / .28); }
+  font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .2s, transform .35s cubic-bezier(.3, 1.4, .5, 1); box-shadow: 0 8px 28px rgb(0 0 0 / .28); }
 #mac .note { top: 46px; transform: translate(-50%, -24px); font-family: -apple-system, system-ui, sans-serif; }
 #windows .note { bottom: 64px; transform: translate(-50%, 24px); border-radius: 8px; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
 .desk .note.on { opacity: 1; transform: translate(-50%, 0); }
