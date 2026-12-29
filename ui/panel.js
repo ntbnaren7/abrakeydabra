@@ -133,8 +133,8 @@ function mountPanel(root, send) {
 
     text('permission-title', mac ? 'Permission needed' : 'Starting')
     text('permission-text', mac ? 'To share this keyboard and pointer, turn on Abrakeydabra under:' : 'Connecting to the keyboard and mouse.')
-    // Only what is still missing. Before macOS has answered, both.
-    const missing = s.missing?.length ? s.missing : ['Input Monitoring', 'Accessibility']
+    // Input Monitoring only when it is switched off there.
+    const missing = s.missing?.length ? s.missing : ['Accessibility']
     if (drawnMissing !== missing.join()) {
       drawnMissing = missing.join()
       el['permission-list'].replaceChildren(...missing.map(name => Object.assign(document.createElement('span'), { textContent: name })))

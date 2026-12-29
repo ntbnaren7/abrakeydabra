@@ -32,9 +32,6 @@ const WHEEL_PER_POINT: f64 = 3.0;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGPreflightListenEventAccess() -> bool;
-    fn CGPreflightPostEventAccess() -> bool;
-    fn CGRequestListenEventAccess() -> bool;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
     fn CGGetEventTapList(room: u32, taps: *mut TapInfo, count: *mut u32) -> i32;
     fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
@@ -92,6 +89,7 @@ unsafe extern "C" {
     fn IOServiceOpen(service: u32, task: u32, kind: u32, connection: *mut u32) -> i32;
     fn IOServiceClose(connection: u32) -> i32;
     fn IOObjectRelease(object: u32) -> i32;
+    fn IOHIDCheckAccess(request: u32) -> u32;
     fn IOHIDGetModifierLockState(connection: u32, which: i32, state: *mut bool) -> i32;
     fn IOHIDSetModifierLockState(connection: u32, which: i32, state: bool) -> i32;
     static mach_task_self_: u32;
@@ -111,20 +109,20 @@ pub fn machine_name() -> String {
 /// Check permissions before anything else, since macOS reports a missing one
 /// only as "the tap could not be created".
 pub fn prepare() -> Result<()> {
-    unsafe {
-        // Trying it out would already make macOS ask, and only about one of them.
-        if !(CGPreflightListenEventAccess() && CGPreflightPostEventAccess()) {
-            CGRequestListenEventAccess();
-            // Not `CGRequestPostEventAccess`. While macOS asks the first question
-            // it drops that one, and the app is missing in the second list.
-            let ask = CFString::from_static_string("AXTrustedCheckOptionPrompt");
-            let options = CFDictionary::from_CFType_pairs(&[(ask, CFBoolean::true_value())]);
-            AXIsProcessTrustedWithOptions(options.as_CFTypeRef());
-            bail!(
-                "macOS has not allowed this yet. In System Settings > Privacy & Security, turn on \
-                 Input Monitoring and Accessibility for Abrakeydabra, or for the terminal you ran it from."
-            );
-        }
+    let missing = missing_permissions();
+    if missing.contains(&ACCESSIBILITY) {
+        // Only this one, and not Input Monitoring: Accessibility covers it, and
+        // asking puts a switch that is off into that list, which takes it away.
+        let ask = CFString::from_static_string("AXTrustedCheckOptionPrompt");
+        let options = CFDictionary::from_CFType_pairs(&[(ask, CFBoolean::true_value())]);
+        unsafe { AXIsProcessTrustedWithOptions(options.as_CFTypeRef()) };
+    }
+    if !missing.is_empty() {
+        bail!(
+            "macOS has not allowed this yet. In System Settings > Privacy & Security, turn on {} \
+             for Abrakeydabra, or for the terminal you ran it from.",
+            missing.join(" and ")
+        );
     }
     Ok(())
 }
@@ -134,15 +132,16 @@ pub const ACCESSIBILITY: &str = "Accessibility";
 
 /// The permissions that are missing, as System Settings calls them.
 ///
-/// Accessibility alone is not enough. With it macOS lets us have a tap, says
-/// nothing, and leaves the keys out: the pointer works and the hotkey is dead.
+/// Accessibility is enough, unless this app is in the list of Input Monitoring
+/// and switched off there. Then macOS lets us have a tap, says nothing, and
+/// leaves the keys out: the pointer works and the hotkey is dead.
 pub fn missing_permissions() -> Vec<&'static str> {
     use CGEventType::*;
     // A running app can get an old answer to a question, so this also tries it,
     // first with a tap for no events at all.
     let control = unsafe { AXIsProcessTrusted() } && try_tap(vec![]).is_some();
     let listen = if !control {
-        unsafe { CGPreflightListenEventAccess() }
+        !refused_to_listen()
     } else if TAP.load(Ordering::Acquire).is_null() {
         let _tap = try_tap(vec![KeyDown, KeyUp]);
         gets_keys()
@@ -168,6 +167,14 @@ fn try_tap(events: Vec<CGEventType>) -> Option<CGEventTap<'static>> {
     .ok()
 }
 
+/// Is this app switched off in the list of Input Monitoring? Not being in it is
+/// another answer.
+fn refused_to_listen() -> bool {
+    const LISTEN: u32 = 1;
+    const DENIED: u32 = 1;
+    unsafe { IOHIDCheckAccess(LISTEN) == DENIED }
+}
+
 /// Does macOS give key presses to a tap of this process?
 fn gets_keys() -> bool {
     let mut taps = [TapInfo::default(); 64];
@@ -175,7 +182,7 @@ fn gets_keys() -> bool {
     let result = unsafe { CGGetEventTapList(taps.len() as u32, taps.as_mut_ptr(), &mut count) };
     let ours = |t: &&TapInfo| t.owner as u32 == std::process::id();
     if result != 0 || !taps.iter().take(count as usize).any(|t| ours(&t)) {
-        return unsafe { CGPreflightListenEventAccess() }; // no list to look at
+        return !refused_to_listen(); // no list to look at
     }
     let key_down = 1 << CGEventType::KeyDown as u64;
     taps.iter().take(count as usize).filter(ours).any(|t| t.events & key_down != 0)

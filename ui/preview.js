@@ -23,7 +23,7 @@
     looking: ['Looking', () => { link = 'waiting' }],
     problem: ['Can’t connect', () => { link = 'waiting'; hosts.mac.problem = hosts.windows.problem = 'The two computers run different versions. Update both.' }],
     permission: ['Mac permission', () => { hosts.mac.capturing = false; link = 'waiting' }],
-    listen: ['One permission left', () => { hosts.mac.capturing = false; hosts.mac.missing = ['Input Monitoring'] }],
+    listen: ['Input Monitoring off', () => { hosts.mac.capturing = false; hosts.mac.missing = ['Input Monitoring'] }],
   }
 
   function reset() {

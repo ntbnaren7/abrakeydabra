@@ -304,7 +304,7 @@ pub fn set_start_at_login(on: bool) -> Result<()> {
 
 /// Opens the list in System Settings where the first of these is missing.
 pub fn open_permissions(missing: &[&str]) {
-    let list = if missing.first() == Some(&platform::ACCESSIBILITY) { "Accessibility" } else { "ListenEvent" };
+    let list = if missing.first() == Some(&platform::INPUT_MONITORING) { "ListenEvent" } else { "Accessibility" };
     let _ = Command::new("open")
         .arg(format!("x-apple.systempreferences:com.apple.preference.security?Privacy_{list}"))
         .status();
