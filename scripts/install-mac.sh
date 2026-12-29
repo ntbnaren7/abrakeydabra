@@ -26,6 +26,11 @@ main() {
     version=${latest##*/v}
     case "$version" in '' | *[!0-9.]*) fail "GitHub gave an unexpected answer. Try again later." ;; esac
 
+    # Right after a release, GitHub can still name the one before it.
+    have=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist" 2>/dev/null) || have=0
+    newest=$(printf '%s\n' "$have" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
+    [ "$newest" = "$version" ] || fail "You have Abrakeydabra $have, and GitHub names $version as the latest. Nothing was changed."
+
     work=$(mktemp -d)
     next=$(mktemp -d "$folder/.Abrakeydabra-install-XXXXXX")
     trap 'hdiutil detach -quiet -force "$work/disk" 2>/dev/null || true; rm -rf "$work" "$next"' EXIT
