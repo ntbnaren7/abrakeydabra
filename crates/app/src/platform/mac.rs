@@ -82,8 +82,7 @@ pub fn prepare() -> Result<()> {
             CGRequestPostEventAccess();
             bail!(
                 "macOS has not allowed this yet. In System Settings > Privacy & Security, turn on \
-                 Accessibility and Input Monitoring for the app you ran this from (your terminal), \
-                 then restart that app and try again."
+                 Accessibility and Input Monitoring for Abrakeydabra, or for the terminal you ran it from."
             );
         }
     }

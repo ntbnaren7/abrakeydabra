@@ -84,7 +84,8 @@ pub fn greet(reader: &mut SecureReader, writer: &mut SecureWriter, me: Os, my_na
     Ok((os, name))
 }
 
-/// Runs until the connection ends, then puts everything back as it was.
+/// Runs until the connection ends, then puts everything back as it was. `Ok`
+/// means the person at the other computer removed this one.
 pub fn run(
     mut reader: SecureReader,
     mut writer: SecureWriter,
@@ -162,6 +163,7 @@ fn read_loop(
                     trips.clear();
                 }
             }
+            Message::Forget => return Ok(()),
             Message::Hello { .. } => bail!("unexpected second hello"),
             input => {
                 if router.lock().unwrap().is_controlled() {

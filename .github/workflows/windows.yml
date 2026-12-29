@@ -35,6 +35,20 @@ jobs:
       - name: Test the tray app
         if: ${{ !cancelled() }}
         run: cargo test -p abrakeydabra --test windows_tray --locked -- --ignored --nocapture
+      - name: Test the note and take a picture of it
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $env:ABRA_PICTURE = 1
+          $test = Start-Process cargo "test -p abrakeydabra --bin abrakeydabra --locked -- --ignored --nocapture" -PassThru -NoNewWindow
+          $null = $test.Handle # without this there is no exit code later
+          Add-Type -AssemblyName System.Drawing
+          Start-Sleep 5
+          $image = New-Object System.Drawing.Bitmap 500, 300
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+          $image.Save("$PWD\note.png")
+          $test.WaitForExit()
+          exit $test.ExitCode
 
       - name: Build
         if: ${{ !cancelled() }}
@@ -51,7 +65,24 @@ jobs:
           $image = New-Object System.Drawing.Bitmap $size.Width, $size.Height
           [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($size.Location, [System.Drawing.Point]::Empty, $size.Size)
           $image.Save("$PWD\first-launch.png")
-          Stop-Process $app
+
+          # How much memory it takes, together with the programs that show its window.
+          function Measure-App($when) {
+            $all = Get-CimInstance Win32_Process
+            $ids = @($app.Id)
+            do { $n = $ids.Count; $ids = @($ids) + @($all | Where-Object { $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids } | ForEach-Object ProcessId) } while ($ids.Count -gt $n)
+            $mb = (Get-Process -Id $ids | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB
+            "{0}: {1:n1} MB in {2} processes" -f $when, $mb, $ids.Count
+          }
+          Measure-App "Window open"
+          $other = Start-Process notepad -PassThru # taking the focus closes it
+          Start-Sleep 30
+          Measure-App "Window closed"
+          $before = $app.TotalProcessorTime.TotalMilliseconds
+          Start-Sleep 20
+          $app.Refresh()
+          "Processor time in 20 s at rest: {0:n0} ms" -f ($app.TotalProcessorTime.TotalMilliseconds - $before)
+          Stop-Process $app, $other
           Get-Content "$env:APPDATA\abrakeydabra\abra.log"
 
       - name: Collect the programs
@@ -68,4 +99,6 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: first-launch-picture
-          path: first-launch.png
+          path: |
+            first-launch.png
+            note.png

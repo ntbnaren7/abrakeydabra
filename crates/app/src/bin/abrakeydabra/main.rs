@@ -4,17 +4,18 @@
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod desktop;
+mod log_file;
 mod panel;
 
 use abrakeydabra::config::{self, Config};
-use abrakeydabra::engine::{Engine, Link, Status};
+use abrakeydabra::engine::{Engine, Link, OnlyCopy, Status};
 use abrakeydabra::icon::{self, Look};
 use abrakeydabra::vault::Owner;
 use abrakeydabra::{discovery, platform, short};
 use anyhow::Result;
+use log_file::LogFile;
 use panel::Panel;
 use serde_json::{Value, json};
-use std::fs::File;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tao::event::{Event as LoopEvent, StartCause, WindowEvent};
@@ -24,6 +25,8 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 const MAC: bool = cfg!(target_os = "macos");
 const HERE: &str = if MAC { "this Mac" } else { "this PC" };
+/// How long a closed panel stays loaded, so that opening it again is instant.
+const KEEP: Duration = Duration::from_secs(20);
 const PRIVACY: &str = "https://github.com/ntbnaren7/abrakeydabra/blob/main/PRIVACY.md";
 
 enum UserEvent {
@@ -45,7 +48,11 @@ fn main() {
 
 fn run() -> Result<()> {
     desktop::before_anything();
-    log_to_file()?;
+    let only = OnlyCopy::new();
+    if only.is_ok() {
+        log_to_file()?; // or it would write into the log of the other one
+    }
+    let mut only = Some(only);
 
     // macOS and Windows both insist that windows live on the main thread. This
     // loop owns it, and other threads reach it by posting events.
@@ -53,7 +60,10 @@ fn run() -> Result<()> {
     desktop::setup(&mut events);
     // For working on the panel without handing over the keyboard.
     let capture = config::testing("ABRA_CAPTURE").is_none_or(|v| v != "off");
-    if capture && let Err(e) = platform::prepare() {
+    if capture
+        && let Some(Ok(_)) = only
+        && let Err(e) = platform::prepare()
+    {
         log::warn!("{e:#}");
     }
 
@@ -74,7 +84,7 @@ fn run() -> Result<()> {
     std::thread::spawn(move || {
         let mut seen = settings_changed_at();
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_secs(5));
             let now = settings_changed_at();
             if now != seen && p.send_event(UserEvent::SettingsFile).is_err() {
                 return; // the app is closing
@@ -83,22 +93,26 @@ fn run() -> Result<()> {
         }
     });
     let p = Mutex::new(proxy.clone());
-    let engine = Engine::start(
-        Owner::App,
-        capture,
-        Arc::new(move || {
-            let _ = p.lock().unwrap().send_event(UserEvent::Engine);
-        }),
-    )?;
+    let notify = Arc::new(move || {
+        let _ = p.lock().unwrap().send_event(UserEvent::Engine);
+    });
 
     let mut app: Option<App> = None;
-    let mut engine = Some(engine);
     events.run(move |event, target, flow| {
         let mut quit = false;
         match (event, &mut app) {
             (LoopEvent::NewEvents(StartCause::Init), _) => {
-                let made = Panel::new(target, proxy.clone())
-                    .and_then(|panel| App::new(engine.take().expect("runs once"), panel));
+                // In here, because a dialog about a mistake needs the loop to run.
+                let made = (|| {
+                    let only = only.take().expect("runs once")?;
+                    let engine = Engine::start(only, Owner::App, capture, notify.clone())?;
+                    let mut app = App::new(engine, Panel::new(target, proxy.clone())?)?;
+                    // First launch: a silent new icon would be easy to miss.
+                    if app.before.link == Link::Nearby {
+                        app.open_panel(true);
+                    }
+                    anyhow::Ok(app)
+                })();
                 match made {
                     Ok(a) => app = Some(a),
                     Err(e) => {
@@ -122,7 +136,7 @@ fn run() -> Result<()> {
                 quit = id == *a.quit.id();
             }
             (LoopEvent::WindowEvent { event: WindowEvent::ThemeChanged(_), .. }, Some(a)) => a.draw_panel(),
-            (LoopEvent::WindowEvent { event: WindowEvent::CloseRequested, .. }, Some(a)) => a.panel.close(),
+            (LoopEvent::WindowEvent { event: WindowEvent::CloseRequested, .. }, Some(a)) => a.close_panel(),
             _ => {}
         }
         if quit {
@@ -138,11 +152,9 @@ fn run() -> Result<()> {
     })
 }
 
-/// A program without a terminal has nowhere to print, so keep the messages of
-/// the latest run in a file.
 fn log_to_file() -> Result<()> {
     std::fs::create_dir_all(config::dir()?)?;
-    let file = File::create(config::log_file()?)?;
+    let file = LogFile::open(config::log_file()?)?;
     // The usual `RUST_LOG` could make libraries write down more than we want.
     let level = config::testing("ABRA_LOG").and_then(|l| l.into_string().ok()).unwrap_or("info".into());
     env_logger::Builder::new()
@@ -151,6 +163,7 @@ fn log_to_file() -> Result<()> {
         .target(env_logger::Target::Pipe(Box::new(file)))
         .init();
     std::panic::set_hook(Box::new(|info| log::error!("crashed: {info}")));
+    log::info!("started, version {}", env!("CARGO_PKG_VERSION"));
     Ok(())
 }
 
@@ -170,8 +183,13 @@ struct App {
     used: bool,
     login: bool,
     address: String,
-    /// When the panel or note goes away by itself.
+    /// The panel will open once its page has loaded, with the focus or without.
+    opening: Option<bool>,
+    /// When the panel goes away by itself.
     close_at: Option<Instant>,
+    hide_note_at: Option<Instant>,
+    /// When to give back the memory that a closed panel takes.
+    unload_at: Option<Instant>,
 }
 
 impl App {
@@ -201,7 +219,10 @@ impl App {
             used: false,
             login: false,
             address: String::new(),
+            opening: None,
             close_at: None,
+            hide_note_at: None,
+            unload_at: None,
         };
         app.draw_icon();
         Ok(app)
@@ -211,8 +232,6 @@ impl App {
     fn refresh(&mut self) {
         let now = self.engine.status();
         let before = std::mem::replace(&mut self.before, now.clone());
-        let pairing = |s: &Status| matches!(s.link, Link::Asking | Link::Asked | Link::Confirm);
-
         if pairing(&before) && !pairing(&now) {
             self.reload(); // it may have saved an address
             self.used = false;
@@ -222,9 +241,6 @@ impl App {
         }
         self.draw_icon();
         self.draw_panel();
-        if !self.ready {
-            return;
-        }
 
         let question = |s: &Status| matches!(s.link, Link::Asked | Link::Confirm);
         if question(&now) && !question(&before) {
@@ -246,8 +262,9 @@ impl App {
                     self.close_in(900); // long enough to see the mark move
                 }
             } else if let Some((theirs, words)) = note(&before, &now) {
-                let os = if MAC != theirs { "mac" } else { "windows" };
-                self.panel.run(&format!("showNote({}, {})", json!(os), json!(words)));
+                let os_is_mac = MAC != theirs;
+                self.panel.show_note(&self.tray, os_is_mac, &words);
+                self.hide_note_at = Some(Instant::now() + Duration::from_millis(1500));
             }
         }
     }
@@ -296,20 +313,37 @@ impl App {
     }
 
     fn open_panel(&mut self, focus: bool) {
+        self.close_at = None;
+        self.unload_at = None;
+        if !self.ready {
+            self.opening = Some(focus);
+            if let Err(e) = self.panel.load() {
+                log::error!("{e:#}");
+                self.opening = None;
+                desktop::message("Abrakeydabra cannot show its window", &format!("{e:#}"));
+            }
+            return;
+        }
         // Things only looked up when someone will see them.
         self.login = desktop::starts_at_login();
         self.address = discovery::my_addresses().into_iter().next().unwrap_or_default();
-        self.close_at = None;
         self.draw_panel();
+        self.hide_note_at = None;
         self.panel.open(&self.tray, focus);
     }
 
     fn icon_clicked(&mut self) {
         if self.panel.is_open() {
-            self.panel.close();
+            self.close_panel();
         } else if !self.panel.just_closed() {
             self.open_panel(true);
         }
+    }
+
+    fn close_panel(&mut self) {
+        self.close_at = None;
+        self.panel.close();
+        self.unload_at = Some(Instant::now() + KEEP);
     }
 
     fn close_in(&mut self, ms: u64) {
@@ -319,13 +353,26 @@ impl App {
     /// Nothing needs watching while the window is closed.
     fn next_tick(&self) -> Option<Instant> {
         let look = self.panel.is_open().then(|| Instant::now() + Duration::from_millis(100));
-        look.into_iter().chain(self.close_at).min()
+        look.into_iter().chain(self.close_at).chain(self.hide_note_at).chain(self.unload_at).min()
     }
 
     fn tick(&mut self) {
-        let time_is_up = self.close_at.take_if(|t| *t <= Instant::now()).is_some();
-        if time_is_up || self.panel.was_left() {
-            self.panel.close();
+        let is_up = |at: &mut Option<Instant>| at.take_if(|t| *t <= Instant::now()).is_some();
+        let time_is_up = is_up(&mut self.close_at);
+        if (time_is_up || self.panel.was_left()) && self.panel.is_open() {
+            self.close_panel();
+        }
+        if is_up(&mut self.hide_note_at) {
+            self.panel.hide_note();
+        }
+        if is_up(&mut self.unload_at) && !self.panel.is_open() && self.panel.is_loaded() {
+            if pairing(&self.before) {
+                self.unload_at = Some(Instant::now() + KEEP); // the page knows how it began
+                return;
+            }
+            self.ready = false;
+            self.panel.unload();
+            self.engine.browse(false);
         }
     }
 
@@ -336,19 +383,14 @@ impl App {
             "ready" => {
                 self.ready = true;
                 self.draw_panel();
-                // First launch: a silent new icon would be easy to miss.
-                if self.before.link == Link::Nearby {
-                    self.open_panel(true);
-                }
-            }
-            "note" => {
-                self.panel.show_note(&self.tray, value.as_f64().unwrap_or(200.0));
-                if !self.panel.is_open() {
-                    self.close_in(1500);
+                if let Some(focus) = self.opening.take() {
+                    let close_at = self.close_at;
+                    self.open_panel(focus);
+                    self.close_at = close_at;
                 }
             }
             "height" => self.panel.set_height(&self.tray, value.as_f64().unwrap_or(200.0)),
-            "close" => self.panel.close(),
+            "close" => self.close_panel(),
             "quit" => return true,
             "switch" => self.engine.switch(),
             "browse" => self.engine.browse(value == true),
@@ -427,6 +469,10 @@ impl App {
 
 fn settings_changed_at() -> Option<SystemTime> {
     std::fs::metadata(config::file().ok()?).ok()?.modified().ok()
+}
+
+fn pairing(status: &Status) -> bool {
+    matches!(status.link, Link::Asking | Link::Asked | Link::Confirm)
 }
 
 /// What to say after a switch, and whether it is about the other computer.

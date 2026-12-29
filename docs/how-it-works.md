@@ -170,7 +170,7 @@ names. Two laptops that trust exactly one key do not need any of that.
 ## 6. Finding each other (`app/discovery.rs`, `app/pairing.rs`)
 
 Every two seconds, a PC that is not connected calls out to the whole network (a
-UDP broadcast) and Macs answer. If you click *Connect* on the Mac, its answer says
+UDP broadcast) and Macs answer. While it only misses the Mac it knows, every five. If you click *Connect* on the Mac, its answer says
 "please call me", and the PC does. Once connected, the calling stops, and strangers
 can no longer see the computers or ask anything.
 
@@ -181,6 +181,11 @@ addresses harmless: the PC recognizes its Mac by key, wherever it is now.
 *Why not Bonjour (mDNS), the usual way?* Windows would have to listen for others,
 which raises its firewall question, and it needs a large library for one small
 message. *The cost:* macOS asks for permission to use the local network.
+
+**Forgetting works on both.** *Forget* tells the other computer over the encrypted
+connection, and it removes the pairing as well. If it was not connected at that moment,
+or the app was installed again, it is refused at its next call. It then says so and calls
+less and less often, up to every 30 seconds.
 
 **Being asked is safe to ignore.** A request opens the panel without taking the
 keyboard, and *Allow* does not react for the first moment, so typing or clicking
@@ -255,6 +260,10 @@ Win32, and every small change would need a build on each. The price is memory fo
 web view and a slightly larger program. `wry` (from the makers of `tao`) uses the
 web view each system already has. Electron would bundle a whole browser.
 
+*So it is only there when needed.* The web view runs in several processes and takes more
+memory than everything else together. The panel loads it when it opens, in about 0.2
+seconds on a Mac, and lets go of it 20 seconds after it closed.
+
 *Is a web page in the app safe?* It is built into the program, its rules forbid it to
 load anything from anywhere, and it cannot navigate away. Names of other computers
 are only ever inserted as text.
@@ -263,8 +272,16 @@ are only ever inserted as text.
 to something else. The app asks the system which window is in front rather than
 listening for "focus lost": on Windows that message already comes when the page
 *inside* the window gets the keyboard. On a Mac, closing it hands the keyboard back to
-the app you were in. The short "Controlling ..." note is the same window, made small,
-and never takes the keyboard.
+the app you were in.
+
+**The short "Controlling ..." note** comes with every switch and has to be there at once,
+so it does not use the web view. The program draws it (`icon::note`) and the system adds
+the words. It never takes the keyboard, and clicks go through it.
+
+**Nothing to do means doing nothing.** An app that runs all day should let the processor
+sleep. The threads wait for the network or for each other and do not look again and again
+for news. What is left is a sign of life every second while connected, the calls from
+section 6 while not, and a look at the settings file every five seconds.
 
 **The panel is the logo.** The logo joins two halves: a soft silver one for the Mac and
 a blue one, cut like a window, for Windows. The top of the panel is the same picture,

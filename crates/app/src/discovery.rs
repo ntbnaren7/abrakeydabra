@@ -21,9 +21,12 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// How often to call out while someone may be looking at the list.
 const EVERY: Duration = Duration::from_secs(2);
+/// And while only the known computer is missing, which can take days.
+const PATIENT: Duration = Duration::from_secs(5);
 /// Several lost packets in a row are normal on Wi-Fi.
-const FORGET_AFTER: Duration = Duration::from_secs(8);
+const FORGET_AFTER: Duration = Duration::from_secs(16);
 /// Keeps a flood of made-up computers from filling the screen.
 const MOST: usize = 8;
 
@@ -63,16 +66,18 @@ fn look(shared: &Arc<Shared>) -> Result<()> {
     let own_port = if shared.dials { 0 } else { port };
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, own_port)).with_context(|| format!("port {own_port}"))?;
     socket.set_broadcast(true)?;
-    socket.set_read_timeout(Some(Duration::from_millis(200)))?;
-    let mut next = Instant::now();
+    *shared.finder.lock().unwrap() = Some((Ipv4Addr::LOCALHOST, socket.local_addr()?.port()).into());
+    let mut called = None::<Instant>;
     let mut buf = [0u8; 1024];
     loop {
-        let (active, calling) = {
+        let (active, every, calling) = {
             let state = shared.state();
             if state.config.port != port || shared.stopping.load(Ordering::SeqCst) {
                 return Ok(());
             }
-            (state.browsing || state.connected.is_none(), state.calling().map(str::to_owned))
+            let active = state.browsing || state.connected.is_none();
+            let every = if state.browsing || state.peer.is_none() { EVERY } else { PATIENT };
+            (active, every, state.calling().map(str::to_owned))
         };
         let beacon = serde_json::to_vec(&Beacon {
             abrakeydabra: 1,
@@ -82,13 +87,21 @@ fn look(shared: &Arc<Shared>) -> Result<()> {
             dials: shared.dials,
             call: calling,
         })?;
-        if active && Instant::now() >= next {
-            next = Instant::now() + EVERY;
+        if active && called.is_none_or(|t| t.elapsed() >= every) {
+            called = Some(Instant::now());
             call_out(shared, &socket, &beacon, port);
         }
         if active && let Some(to) = shared.ring.lock().unwrap().take() {
             let _ = socket.send_to(&beacon, to); // do not wait for its next beacon
         }
+        // Sleep until there is something to do. While connected that is nothing
+        // at all; `wake_finder` says when it changes.
+        let wait = match called {
+            Some(t) if active => Some(every.saturating_sub(t.elapsed()).max(Duration::from_millis(1))),
+            _ if shared.state().nearby.is_empty() => None,
+            _ => Some(FORGET_AFTER),
+        };
+        socket.set_read_timeout(wait)?;
         match socket.recv_from(&mut buf) {
             Ok((n, from)) => {
                 if let Ok(b) = serde_json::from_slice::<Beacon>(&buf[..n])
@@ -154,7 +167,7 @@ fn heard(shared: &Arc<Shared>, beacon: Beacon, from: SocketAddr) {
         let room = state.nearby.len() < MOST;
         match state.nearby.iter_mut().find(|n| n.id == found.id) {
             Some(old) => {
-                let same = old.name == found.name;
+                let same = old.name == found.name && old.at.ip() == found.at.ip();
                 *old = found;
                 !same
             }
@@ -167,6 +180,7 @@ fn heard(shared: &Arc<Shared>, beacon: Beacon, from: SocketAddr) {
         }
     };
     if new {
+        shared.redial.ring();
         shared.changed();
     }
     if beacon.call == Some(me) {

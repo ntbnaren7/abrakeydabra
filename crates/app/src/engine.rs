@@ -4,7 +4,7 @@
 use crate::config::{self, Config, hex};
 use crate::pairing::Pairing;
 use crate::vault::{self, Owner, Peer};
-use crate::{discovery, platform};
+use crate::{discovery, platform, short};
 use abrakeydabra_core::apply::Applier;
 use abrakeydabra_core::keys::Hotkey;
 use abrakeydabra_core::keys::Usage;
@@ -15,11 +15,10 @@ use abrakeydabra_core::session::{self, Command, Feel, tune};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::fs::File;
-use std::io::ErrorKind;
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -103,6 +102,30 @@ impl Cancel {
     }
 }
 
+/// Wakes a thread that has nothing to do. Looking again and again for news
+/// would keep the processor from resting, all day long.
+#[derive(Default)]
+pub(crate) struct Bell {
+    rung: Mutex<bool>,
+    heard: Condvar,
+}
+
+impl Bell {
+    pub fn ring(&self) {
+        *self.rung.lock().unwrap() = true;
+        self.heard.notify_one();
+    }
+    /// Until it rings, or has rung since the last time.
+    fn wait(&self) {
+        let rung = self.rung.lock().unwrap();
+        *self.heard.wait_while(rung, |r| !*r).unwrap() = false;
+    }
+    fn wait_at_most(&self, limit: Duration) {
+        let rung = self.rung.lock().unwrap();
+        *self.heard.wait_timeout_while(rung, limit, |r| !*r).unwrap().0 = false;
+    }
+}
+
 /// Everything the threads tell each other. Never held while calling out.
 pub(crate) struct State {
     pub config: Config,
@@ -147,6 +170,10 @@ pub(crate) struct Shared {
     pub stopping: AtomicBool,
     /// Discovery should send a beacon here at once.
     pub ring: Mutex<Option<SocketAddr>>,
+    /// Where discovery listens, to wake it up.
+    pub finder: Mutex<Option<SocketAddr>>,
+    /// There is a new reason to try to reach the known computer.
+    pub redial: Bell,
     state: Mutex<State>,
     session: Mutex<Arc<Cancel>>,
     /// Held by the one live session.
@@ -162,7 +189,18 @@ impl Shared {
         self.state.lock().unwrap()
     }
     pub fn changed(&self) {
+        self.wake_finder();
         (self.notify)();
+    }
+    /// Discovery waits for packets, so an empty one from ourselves makes it look
+    /// at what it should be doing now.
+    pub fn wake_finder(&self) {
+        let finder = *self.finder.lock().unwrap();
+        if let Some(at) = finder
+            && let Ok(socket) = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        {
+            let _ = socket.send_to(&[], at);
+        }
     }
     pub fn end_session(&self) {
         self.session.lock().unwrap().cancel();
@@ -189,21 +227,29 @@ impl LocalMachine for HandsOff {
     }
 }
 
-pub struct Engine {
-    shared: Arc<Shared>,
-    /// Held while running, so a second copy cannot fight over the keyboard.
-    _lock: File,
-}
+/// Held while running, so a second copy cannot fight over the keyboard.
+pub struct OnlyCopy(#[allow(dead_code)] File);
 
-impl Engine {
-    /// Without `capture` it can pair and be controlled, but not control.
-    pub fn start(owner: Owner, capture: bool, notify: Notify) -> Result<Self> {
-        let config = Config::load()?;
+impl OnlyCopy {
+    pub fn new() -> Result<Self> {
         std::fs::create_dir_all(config::dir()?)?;
         let lock = File::create(config::dir()?.join("running.lock"))?;
         if lock.try_lock().is_err() {
             bail!("Abrakeydabra is already running");
         }
+        Ok(OnlyCopy(lock))
+    }
+}
+
+pub struct Engine {
+    shared: Arc<Shared>,
+    _only: OnlyCopy,
+}
+
+impl Engine {
+    /// Without `capture` it can pair and be controlled, but not control.
+    pub fn start(only: OnlyCopy, owner: Owner, capture: bool, notify: Notify) -> Result<Self> {
+        let config = Config::load()?;
         let (identity, peer) = vault::open(owner)?;
         // Early versions kept the secret key here.
         let _ = std::fs::remove_file(config::dir()?.join("identity.key"));
@@ -226,7 +272,9 @@ impl Engine {
             dials,
             one_machine: role.is_some(),
             stopping: AtomicBool::new(false),
-            ring: Mutex::new(None),
+            ring: Mutex::default(),
+            finder: Mutex::default(),
+            redial: Bell::default(),
             state: Mutex::new(State {
                 config: config.clone(),
                 peer,
@@ -268,7 +316,7 @@ impl Engine {
         let s = shared.clone();
         thread::spawn(move || if dials { keep_dialing(&s) } else { keep_listening(&s) });
 
-        let engine = Engine { shared, _lock: lock };
+        let engine = Engine { shared, _only: only };
         engine.apply(&config)?;
         Ok(engine)
     }
@@ -361,6 +409,13 @@ impl Engine {
 
     /// Stop trusting the paired computer.
     pub fn forget(&self) -> Result<()> {
+        if self.shared.router.lock().unwrap().forget() {
+            // They hang up when they have read it. Doing so first could lose it.
+            let end = Instant::now() + Duration::from_millis(500);
+            while self.shared.state().connected.is_some() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
         {
             let mut state = self.shared.state();
             vault::save(self.shared.owner, &self.shared.identity, None)?;
@@ -379,6 +434,9 @@ impl Engine {
         let old = std::mem::replace(&mut self.shared.state().config, new.clone());
         if (&old.dial, old.port) != (&new.dial, new.port) {
             self.shared.end_session();
+            self.shared.redial.ring();
+            // The thread that waits for callers only looks up when one comes.
+            let _ = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, old.port).into(), Duration::from_secs(1));
         }
         Ok(())
     }
@@ -388,6 +446,7 @@ impl Engine {
         self.shared.stopping.store(true, Ordering::SeqCst);
         self.cancel_pairing();
         self.shared.end_session();
+        self.shared.redial.ring();
         self.shared.router.lock().unwrap().disconnected();
     }
 
@@ -425,36 +484,54 @@ fn keep_capturing(shared: &Shared) {
 
 /// The PC's side: keep trying to reach the computer we are paired with.
 fn keep_dialing(shared: &Shared) {
-    let mut failures = 0;
+    let (mut missed, mut refused) = (0u32, 0u32);
     while !shared.stopping.load(Ordering::SeqCst) {
-        thread::sleep(Duration::from_millis(if failures == 0 { 200 } else { 1000 }));
-        let (peer, address, port) = {
+        let (peer, name, address, port) = {
             let s = shared.state();
-            let Some(peer) = s.peer_key() else { continue };
+            let (key, name) = s.peer.as_ref().map(|p| (p.key, p.name.clone())).unzip();
             // Addresses change. Where it was heard just now beats where it was
             // when we paired.
-            let seen = s.nearby.iter().find(|n| n.id == hex(&peer)).map(|n| n.at.ip().to_string());
-            (peer, seen.unwrap_or_else(|| s.config.dial.clone()), s.config.port)
+            let id = key.map(|k| hex(&k));
+            let seen = s.nearby.iter().find(|n| Some(&n.id) == id.as_ref()).map(|n| n.at.ip().to_string());
+            (key, name.unwrap_or_default(), seen.unwrap_or_else(|| s.config.dial.clone()), s.config.port)
         };
-        if address.is_empty() {
-            continue; // not heard yet
-        }
+        let Some(peer) = peer.filter(|_| !address.is_empty()) else {
+            shared.redial.wait(); // not paired, or not heard yet
+            continue;
+        };
         // Being switched off is normal and needs no explanation. Being
         // reachable and still failing does, unless it is just the once.
-        match dial(&address, port) {
+        let pause = match dial(&address, port) {
             Err(e) => {
                 log::debug!("{e:#}");
                 shared.set_problem(None);
-                failures = 1;
+                (missed, refused) = (missed + 1, 0);
+                // It is also heard when it comes back, and that rings the bell.
+                Duration::from_secs((1 + missed / 5).min(5).into())
             }
             Ok(stream) => match hold_session(shared, stream, Role::Dialer, &peer) {
-                Ok(()) => failures = 0,
+                Ok(()) => {
+                    (missed, refused) = (0, 0);
+                    Duration::from_millis(200)
+                }
                 Err(e) => {
-                    failures += 1;
-                    shared.set_problem((failures > 1).then(|| format!("{e:#}")));
+                    (missed, refused) = (0, refused + 1);
+                    let why = if e.is::<secure::HungUp>() {
+                        let here = if cfg!(windows) { "PC" } else { "Mac" };
+                        format!(
+                            "{} did not accept this {here}. If it was forgotten there, connect again under Settings.",
+                            short(&name)
+                        )
+                    } else {
+                        format!("{e:#}")
+                    };
+                    shared.set_problem((refused > 1).then_some(why));
+                    // 1, 2, 4 ... It will not change its mind by itself.
+                    Duration::from_secs((1 << (refused - 1).min(5)).min(30))
                 }
             },
-        }
+        };
+        shared.redial.wait_at_most(pause);
     }
 }
 
@@ -473,19 +550,19 @@ fn keep_listening(shared: &Arc<Shared>) {
             }
         };
         shared.set_problem(None);
-        let _ = listener.set_nonblocking(true);
-        while shared.state().config.port == port && !shared.stopping.load(Ordering::SeqCst) {
+        loop {
             let stream = match listener.accept() {
                 Ok((stream, _)) => stream,
-                Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(100));
-                    continue;
-                }
                 Err(e) => {
                     log::warn!("cannot accept connections: {e}");
+                    thread::sleep(Duration::from_secs(1));
                     break;
                 }
             };
+            // `reload` calls just to wake us up.
+            if shared.state().config.port != port || shared.stopping.load(Ordering::SeqCst) {
+                break;
+            }
             if guests.fetch_add(1, Ordering::SeqCst) >= 8 {
                 guests.fetch_sub(1, Ordering::SeqCst);
                 continue; // hanging up on a crowd
@@ -502,7 +579,6 @@ fn keep_listening(shared: &Arc<Shared>) {
 }
 
 fn welcome(shared: &Arc<Shared>, stream: TcpStream) -> Result<()> {
-    stream.set_nonblocking(false)?; // some systems pass the setting on
     tune(&stream)?;
     if secure::wants_to_pair(&stream)? {
         return shared.pair_in(stream);
@@ -539,8 +615,19 @@ fn hold_session(shared: &Shared, stream: TcpStream, role: Role, peer: &PublicKey
         drop(s);
         shared.changed();
     });
-    log::info!("disconnected from {name}: {}", result.err().map_or("closed".into(), |e| format!("{e:#}")));
-    shared.state().connected = None;
+    let removed = result.is_ok();
+    log::info!("disconnected from {name}: {}", result.err().map_or("it removed us".into(), |e| format!("{e:#}")));
+    let mut state = shared.state();
+    state.connected = None;
+    // Only what the person there did to us. We may know another computer by now.
+    if removed && state.peer_key() == Some(*peer) {
+        if let Err(e) = vault::save(shared.owner, &shared.identity, None) {
+            log::warn!("could not remove {name} for good: {e:#}");
+        }
+        state.peer = None;
+        state.error = Some(format!("{} forgot this computer. Connect again to use it.", short(&name)));
+    }
+    drop(state);
     shared.changed();
     Ok(())
 }

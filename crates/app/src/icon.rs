@@ -59,6 +59,53 @@ pub fn app(size: u32, margin: f64) -> Vec<u8> {
     })
 }
 
+/// Where the words of the note begin, what comes after them, and its height.
+pub const NOTE: (f64, f64, f64) = (37.0, 16.0, 38.0);
+
+/// What is behind the words of the note that says who is in control: a slab in
+/// the color of that computer, with its pointer. `ui/panel.css` has the same.
+pub fn note(width: f64, scale: f64, round: f64, mac: bool) -> Vec<u8> {
+    let height = NOTE.2;
+    let stops: &[(f64, u32)] = if mac {
+        &[(0.3, 0xFBFBFD), (0.7, 0xCFD2DB), (1.0, 0xB4B8C5)]
+    } else {
+        &[(0.0, 0x2EA2FB), (0.45, 0x1169E3), (1.0, 0x0A4FC4)]
+    };
+    // 110 degrees, the way a browser measures it.
+    let (sin, cos) = 110f64.to_radians().sin_cos();
+    let long = width * sin.abs() + height * cos.abs();
+    let slab = |x: f64, y: f64| {
+        let t = ((x - width / 2.0) * sin - (y - height / 2.0) * cos) / long + 0.5;
+        let next = stops.iter().position(|s| s.0 > t).unwrap_or(stops.len());
+        let (from, to) = (stops[next.saturating_sub(1)], stops[next.min(stops.len() - 1)]);
+        fade([rgb(from.1), rgb(to.1)], if to.0 > from.0 { (t - from.0) / (to.0 - from.0) } else { 0.0 })
+    };
+    const POINTER: [(f64, f64); 8] =
+        [(5.5, 2.5), (5.5, 19.2), (9.6, 15.3), (12.3, 21.4), (15.3, 20.1), (12.6, 14.1), (18.0, 14.1), (5.5, 2.5)];
+    let (fill, line) = if mac { (rgb(0x0D0E12), WHITE) } else { (WHITE, rgb(0x0D0E12)) };
+    let pixels = |points: f64| (points * scale).round() as u32;
+    draw((pixels(width), pixels(height)), scale, 4, |x, y| {
+        let (dx, dy) = ((x - width / 2.0).abs() - width / 2.0 + round, (y - height / 2.0).abs() - height / 2.0 + round);
+        if dx.max(0.0).hypot(dy.max(0.0)) > round {
+            return CLEAR;
+        }
+        // The pointer is 20 points high here and drawn on a grid of 24.
+        let (px, py) = ((x - 10.0) * 1.2, (y - 9.0) * 1.2);
+        let near = POINTER.windows(2).any(|c| to_line((px, py), c[0], c[1]) < 0.75);
+        match inside(px, py, &POINTER) {
+            _ if near => line,
+            true => fill,
+            false => slab(x, y),
+        }
+    })
+}
+
+fn to_line((x, y): (f64, f64), (ax, ay): (f64, f64), (bx, by): (f64, f64)) -> f64 {
+    let t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax).powi(2) + (by - ay).powi(2));
+    let t = t.clamp(0.0, 1.0);
+    (x - ax - t * (bx - ax)).hypot(y - ay - t * (by - ay))
+}
+
 /// The two halves of the panel, silver and blue glass, with the mark on them:
 /// black on the Mac's side and white on the other, like the pointers of the two
 /// systems. The tile is 108 wide and high, around (0, 0).
@@ -150,15 +197,21 @@ fn inside(x: f64, y: f64, corners: &[(f64, f64)]) -> bool {
     corners.windows(2).filter(crossed).count() % 2 == 1
 }
 
-/// Average many points per pixel, which gives smooth edges.
+/// A picture that is as wide as it is high, and measured from 0 to 1.
 fn render(size: u32, color: impl Fn(f64, f64) -> Color) -> Vec<u8> {
     let n = if size > 256 { 3 } else { 6 };
-    let mut out = Vec::with_capacity((size * size * 4) as usize);
-    for py in 0..size {
-        for px in 0..size {
+    draw((size, size), size as f64, n, color)
+}
+
+/// Average many points per pixel, which gives smooth edges. `unit` is how many
+/// pixels a distance of 1 is.
+fn draw((width, height): (u32, u32), unit: f64, n: u32, color: impl Fn(f64, f64) -> Color) -> Vec<u8> {
+    let mut out = Vec::with_capacity((width * height * 4) as usize);
+    for py in 0..height {
+        for px in 0..width {
             let mut sum = [0.0; 4];
             for i in 0..n * n {
-                let at = |p: u32, s: u32| (p as f64 + (s as f64 + 0.5) / n as f64) / size as f64;
+                let at = |p: u32, s: u32| (p as f64 + (s as f64 + 0.5) / n as f64) / unit;
                 let c = color(at(px, i % n), at(py, i / n));
                 // Weight color by opacity, or edges pick up a dark rim.
                 (0..3).for_each(|k| sum[k] += c[k] * c[3]);
@@ -185,6 +238,19 @@ mod tests {
         }
         // Template images must be black only.
         assert!(tray(32, Look::Ready, true).chunks(4).all(|p| p[..3] == [0, 0, 0]));
+    }
+
+    #[test]
+    fn the_note_is_a_slab_with_round_corners_and_a_pointer() {
+        let (w, h) = (300, 76);
+        for mac in [true, false] {
+            let image = note(150.0, 2.0, 8.0, mac);
+            assert_eq!(image.len(), w * h * 4);
+            let at = |x: usize, y: usize| &image[(y * w + x) * 4..][..4];
+            assert_eq!(at(0, 0)[3], 0);
+            assert_eq!(at(w / 2, h / 2)[3], 255);
+            assert_eq!(at(34, 38)[..3], if mac { [13, 14, 18] } else { [255; 3] }, "inside the pointer");
+        }
     }
 
     #[test]
