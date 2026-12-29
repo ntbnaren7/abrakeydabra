@@ -284,6 +284,21 @@ in the same way. Without that, someone could copy the app, swap the helper in it
 it name a computer to trust. *A file would have been simpler*, but any program could write to it.
 The helper is only in the downloads. In a build of your own, the app makes the entry itself.
 
+**Updates** (`app/update.rs`). macOS stops every app that a browser downloaded until you allow it
+in System Settings, unless its maker pays Apple. For each update again. A file that the app fetches
+itself does not get that mark. So the Mac app can update itself, but then its own check is the only
+one. It must be good: the new app needs our certificate and exactly the version that GitHub named,
+which must be newer, because an old version has our certificate too, and its old mistakes. The
+check looks at the copy that will be used, and then the two apps are swapped in one step, so there
+is no moment without a working one.
+
+The app looks for updates only when you press the button. A daily check would be easy, but the
+promise "this sends nothing anywhere" is worth more. On Windows the button opens the download
+page: nothing there tells a real update from a false one yet.
+
+**The guide in the download** (`mac/window/`). The warning on the first start gives no hint what to
+do. The window with the app in it is still open at that moment, so it shows the three steps.
+
 **The panel is a web page** (`ui/`). `panel.js` and `panel.css` draw it from a state
 object and report clicks. They know nothing about keyboards or networks. In a
 browser, `preview.js` plays the engine for two pretend computers. In the app, the

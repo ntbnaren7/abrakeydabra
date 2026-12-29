@@ -31,7 +31,7 @@
     timers = []
     hands = null
     link = 'connected'
-    const fresh = () => ({ capturing: true, swap: true, pointer: 1, scroll: 1, login: false, problem: '', error: '', fresh: false, link: null, number: '', nearby: [] })
+    const fresh = () => ({ capturing: true, swap: true, pointer: 1, scroll: 1, login: false, problem: '', error: '', fresh: false, link: null, number: '', nearby: [], version: '0.1.1', update: { step: 'idle' } })
     hosts = { mac: fresh(), windows: fresh() }
   }
 
@@ -88,9 +88,26 @@
     }
     if (action === 'forget') { hands = null; link = 'nearby'; see() }
     if (action === 'quit' || action === 'close') open(os, false)
+    if (action === 'update') update(os)
     if (action === 'settings-file' || action === 'log') say(os, os, action === 'log' ? 'The app would open abra.log now' : 'The app would open config.toml now')
     if (action === 'privacy') say(os, os, 'The app would open PRIVACY.md in the browser now')
     render()
+  }
+
+  // On a Mac the app installs it. On Windows it opens the download page.
+  function update(os) {
+    const h = hosts[os]
+    const then = (ms, step, more) => later(ms, () => { h.update = { step, ...more }; render() })
+    if (h.update.step === 'found' && os === 'windows') say(os, os, 'The app would open the download page now')
+    else if (h.update.step === 'found') {
+      h.update = { step: 'getting' }
+      then(2600, 'done')
+      later(3800, () => { h.version = '0.1.2'; h.update = { step: 'idle' }; render() })
+    } else {
+      h.update = { step: 'looking' }
+      if (h.version === '0.1.2') then(1200, 'none')
+      else then(1200, 'found', { version: '0.1.2', installs: os === 'mac' })
+    }
   }
 
   const comeUp = () => link === 'waiting' && later(1100, () => { link = 'connected'; render() })

@@ -20,6 +20,8 @@ Anything that breaks one of these is a security problem:
 - A computer can only connect after both people have confirmed the same number.
 - On a Mac, another program cannot add a trusted computer or read the secret key.
 - On Windows, other users of the PC cannot read them either.
+- An update on a Mac only installs an app with the certificate of this project, and only a
+  newer version.
 
 ## Known limits
 

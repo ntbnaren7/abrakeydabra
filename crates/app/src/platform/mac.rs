@@ -281,13 +281,17 @@ static TAP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 /// computer sees the connection end, and macOS frees the pointer.
 fn start_over(why: &str) -> ! {
     log::warn!("{why}; starting again");
+    open_again();
+    unsafe { _exit(1) }
+}
+
+/// Opens this app once more, a moment later, when this copy of it has ended.
+pub fn open_again() {
     let app = std::env::current_exe().ok().and_then(|exe| exe.ancestors().nth(3).map(|p| p.to_owned()));
     if let Some(app) = app.filter(|p| p.extension().is_some_and(|e| e == "app")) {
-        // A moment later, when the lock of this copy is gone.
         let _ =
             std::process::Command::new("/bin/sh").args(["-c", "sleep 1; exec /usr/bin/open \"$0\""]).arg(app).spawn();
     }
-    unsafe { _exit(1) }
 }
 
 /// macOS tells everyone when somebody changes who may control the computer. It
