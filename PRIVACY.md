@@ -44,4 +44,5 @@ Bug reports are public.
 ## Changes and questions
 
 If anything here changes, so does the date at the top. Earlier versions stay in this file's
-history. For questions, open an issue. Issues are public, so leave out anything private.
+history. For questions about privacy, write to
+[community.naren1308@gmail.com](mailto:community.naren1308@gmail.com).
