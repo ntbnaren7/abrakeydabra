@@ -1,6 +1,6 @@
 //! The window on macOS, dialogs, login item and opening files.
 
-use abrakeydabra::icon;
+use abrakeydabra::{icon, platform};
 use anyhow::{Result, bail};
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -304,7 +304,7 @@ pub fn set_start_at_login(on: bool) -> Result<()> {
 
 pub fn open_permissions() {
     let _ = Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        .arg(format!("x-apple.systempreferences:com.apple.preference.security?{}", platform::missing_permission()))
         .status();
 }
 

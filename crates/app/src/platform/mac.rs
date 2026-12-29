@@ -9,9 +9,10 @@ use abrakeydabra_core::router::{LocalMachine, Router, Verdict};
 use anyhow::{Context, Result, bail};
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
+use core_foundation::dictionary::CFDictionary;
 use core_foundation::mach_port::CFMachPortRef;
 use core_foundation::number::CFNumber;
-use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
+use core_foundation::runloop::{CFRunLoop, CFRunLoopRunResult, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
 use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::display::CGDisplay;
 use core_graphics::event::*;
@@ -20,7 +21,7 @@ use core_graphics::geometry::CGPoint;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 pub const OS: Os = Os::Mac;
@@ -34,7 +35,6 @@ unsafe extern "C" {
     fn CGPreflightListenEventAccess() -> bool;
     fn CGPreflightPostEventAccess() -> bool;
     fn CGRequestListenEventAccess() -> bool;
-    fn CGRequestPostEventAccess() -> bool;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
     fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     fn CGEventSourceSetLocalEventsSuppressionInterval(source: *mut c_void, seconds: f64);
@@ -43,8 +43,29 @@ unsafe extern "C" {
     fn CGSSetConnectionProperty(me: i32, target: i32, key: CFStringRef, value: CFTypeRef) -> i32;
 }
 
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> bool;
+}
+
+unsafe extern "C" {
+    fn _exit(code: i32) -> !;
+}
+
+type Notified = extern "C" fn(*mut c_void, *mut c_void, CFStringRef, *const c_void, *const c_void);
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    fn CFNotificationCenterGetDistributedCenter() -> *mut c_void;
+    fn CFNotificationCenterAddObserver(
+        center: *mut c_void,
+        me: *const c_void,
+        call: Notified,
+        name: CFStringRef,
+        object: *const c_void,
+        when_suspended: isize,
+    );
     static kCFPreferencesAnyApplication: CFStringRef;
     fn CFPreferencesCopyAppValue(key: CFStringRef, app: CFStringRef) -> CFTypeRef;
 }
@@ -76,17 +97,42 @@ pub fn machine_name() -> String {
 /// only as "the tap could not be created".
 pub fn prepare() -> Result<()> {
     unsafe {
-        let ok = CGPreflightListenEventAccess() && CGPreflightPostEventAccess();
-        if !ok {
+        // Trying it out would already make macOS ask, and only about one of them.
+        if !(CGPreflightListenEventAccess() && CGPreflightPostEventAccess()) {
             CGRequestListenEventAccess();
-            CGRequestPostEventAccess();
+            // Not `CGRequestPostEventAccess`. While macOS asks the first question
+            // it drops that one, and the app is missing in the second list.
+            let ask = CFString::from_static_string("AXTrustedCheckOptionPrompt");
+            let options = CFDictionary::from_CFType_pairs(&[(ask, CFBoolean::true_value())]);
+            AXIsProcessTrustedWithOptions(options.as_CFTypeRef());
             bail!(
                 "macOS has not allowed this yet. In System Settings > Privacy & Security, turn on \
-                 Accessibility and Input Monitoring for Abrakeydabra, or for the terminal you ran it from."
+                 Input Monitoring and Accessibility for Abrakeydabra, or for the terminal you ran it from."
             );
         }
     }
     Ok(())
+}
+
+/// The first permission that is missing, as the settings page calls it.
+pub fn missing_permission() -> &'static str {
+    if unsafe { CGPreflightListenEventAccess() } { "Privacy_Accessibility" } else { "Privacy_ListenEvent" }
+}
+
+/// May we watch and hold back input? A running app can get an old answer to
+/// the question, so this also tries it, with a tap for no events at all.
+fn allowed() -> bool {
+    if !unsafe { AXIsProcessTrusted() } {
+        return false;
+    }
+    let tap = CGEventTap::new(
+        CGEventTapLocation::Session,
+        CGEventTapPlacement::TailAppendEventTap,
+        CGEventTapOptions::Default,
+        vec![],
+        |_, _, _| CallbackResult::Keep,
+    );
+    tap.is_ok()
 }
 
 // ---- the local pointer and keyboard ----
@@ -174,11 +220,58 @@ fn modifier_bit(key: Usage) -> Option<u64> {
     })
 }
 
+static TAP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+/// Ends this process, now, and starts the app again.
+///
+/// When the permission is taken away, macOS still asks our tap about every
+/// event but no longer accepts the answer. Keyboard and mouse stand still, for
+/// the whole Mac, and each time the tap is turned on again. Ending the process is
+/// the one thing sure to stop that. Nothing needs cleaning up first: the other
+/// computer sees the connection end, and macOS frees the pointer.
+fn start_over(why: &str) -> ! {
+    log::warn!("{why}; starting again");
+    let app = std::env::current_exe().ok().and_then(|exe| exe.ancestors().nth(3).map(|p| p.to_owned()));
+    if let Some(app) = app.filter(|p| p.extension().is_some_and(|e| e == "app")) {
+        // A moment later, when the lock of this copy is gone.
+        let _ =
+            std::process::Command::new("/bin/sh").args(["-c", "sleep 1; exec /usr/bin/open \"$0\""]).arg(app).spawn();
+    }
+    unsafe { _exit(1) }
+}
+
+/// macOS tells everyone when somebody changes who may control the computer. It
+/// can take a moment until asking gives the new answer.
+extern "C" fn permissions_changed(_: *mut c_void, _: *mut c_void, _: CFStringRef, _: *const c_void, _: *const c_void) {
+    std::thread::spawn(|| {
+        for wait in [0, 100, 200, 400, 800, 1500] {
+            std::thread::sleep(Duration::from_millis(wait));
+            if !TAP.load(Ordering::Acquire).is_null() && !allowed() {
+                start_over(TAKEN);
+            }
+        }
+    });
+}
+
+const TAKEN: &str = "macOS took away the permission to use the keyboard and mouse";
+
 /// Watches all input until the process ends. Must own its thread.
 pub fn capture(router: Arc<Mutex<Router>>, ready: impl FnOnce()) -> Result<()> {
-    static TAP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
     use CGEventType::*;
-
+    static WATCH: Once = Once::new();
+    WATCH.call_once(|| unsafe {
+        let name = CFString::from_static_string("com.apple.accessibility.api");
+        const AT_ONCE: isize = 4;
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDistributedCenter(),
+            permissions_changed as *const c_void,
+            permissions_changed,
+            name.as_concrete_TypeRef(),
+            std::ptr::null(),
+            AT_ONCE,
+        );
+    });
+    let paused = Mutex::new(None::<Instant>);
     let tap = CGEventTap::new(
         CGEventTapLocation::Session,
         CGEventTapPlacement::HeadInsertEventTap,
@@ -202,7 +295,15 @@ pub fn capture(router: Arc<Mutex<Router>>, ready: impl FnOnce()) -> Result<()> {
         move |_, kind, event| {
             if matches!(kind, TapDisabledByTimeout | TapDisabledByUserInput) {
                 // macOS turns off a tap it finds too slow. Not re-enabling it
-                // would leave the hotkey dead without any visible error.
+                // would leave the hotkey dead without any visible error, but
+                // insisting could lock the person out.
+                let before = paused.lock().unwrap().replace(Instant::now());
+                if !allowed() {
+                    start_over(TAKEN);
+                }
+                if before.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+                    start_over("macOS paused input capture twice in a minute");
+                }
                 log::warn!("macOS paused input capture; resuming");
                 unsafe { CGEventTapEnable(TAP.load(Ordering::Acquire).cast(), true) };
                 return CallbackResult::Keep;
@@ -224,8 +325,17 @@ pub fn capture(router: Arc<Mutex<Router>>, ready: impl FnOnce()) -> Result<()> {
     CFRunLoop::get_current().add_source(&source, unsafe { kCFRunLoopCommonModes });
     tap.enable();
     ready();
-    CFRunLoop::run_current();
-    Ok(())
+    // Looking every minute also finds a change that nobody told us about.
+    loop {
+        let ended = CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, Duration::from_secs(60), false);
+        if !allowed() {
+            start_over(TAKEN);
+        }
+        if ended == CFRunLoopRunResult::Finished {
+            TAP.store(null_mut(), Ordering::Release);
+            bail!("macOS ended input capture"); // the caller tries again
+        }
+    }
 }
 
 fn handle(router: &mut Router, kind: CGEventType, event: &CGEvent) -> Verdict {

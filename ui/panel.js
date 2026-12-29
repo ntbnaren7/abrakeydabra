@@ -50,7 +50,7 @@ function mountPanel(root, send) {
     <div class="view permission">
       <h2 data-id="permission-title"></h2>
       <p class="hint" data-id="permission-text"></p>
-      <div class="group" data-id="permission-list"><span>Accessibility</span><span>Input Monitoring</span></div>
+      <div class="group" data-id="permission-list"><span>Input Monitoring</span><span>Accessibility</span></div>
       <div class="foot">${push('permission', 'Open System Settings', 'primary')}${gear}</div>
     </div>
     <div class="view nearby">

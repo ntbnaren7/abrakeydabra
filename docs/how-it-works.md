@@ -27,7 +27,7 @@ systems let a program stand in that path, see each event, and drop it.
 | Mechanism | `CGEventTap` | `SetWindowsHookEx` with `WH_KEYBOARD_LL` and `WH_MOUSE_LL` |
 | To drop an event | return "drop" | return non-zero |
 | Permission | Accessibility, Input Monitoring | none |
-| If you are slow | the tap is switched off | the hook is skipped, then removed |
+| If you are slow | the tap is paused | the hook is skipped, then removed |
 
 **The hook must be fast.** The whole computer's input waits for our answer. So
 the hook only decides and queues; it never touches the network.
@@ -244,6 +244,12 @@ It is drawn by code (`icon.rs`), so it is sharp at every size. On a Mac the menu
 version is a "template": pure black, which macOS recolors for light and dark menu
 bars. Windows does not recolor, so there it uses colors that show up on both. While
 you control the other computer it becomes a tile in that computer's color.
+
+**When the permission is taken away** while the app runs, macOS still asks it about every
+key and movement but no longer accepts the answers, so nothing arrives anywhere. An early
+version switched its event tap on again each time macOS paused it, and that froze a whole
+Mac. Now the app ends at once and starts again without the tap. macOS announces such
+changes to all programs, so this takes a moment and not a timeout.
 
 **Permissions and signatures.** macOS ties the Accessibility permission to an
 app's signature, and the keychain does the same with our entry. Without a paid
