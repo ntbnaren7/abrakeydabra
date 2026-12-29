@@ -93,8 +93,8 @@ fn a_click_on_allow_connects() {
     std::thread::sleep(Duration::from_millis(1500)); // "Allow" ignores clicks at first
 
     let (_, r) = panel().expect("the panel is not open for the request");
-    let scale = (r.right - r.left) as f64 / 300.0;
-    click(r.right - (43.0 * scale) as i32, r.bottom - (26.0 * scale) as i32); // "Allow" is in this corner
+    let scale = (r.right - r.left) as f64 / 320.0;
+    click(r.right - (43.0 * scale) as i32, r.bottom - (30.0 * scale) as i32); // "Allow" is in this corner
 
     // Both saved each other, and a real connection followed.
     for (who, file) in [(&pc, "App.trust"), (&mac, "Terminal.trust")] {

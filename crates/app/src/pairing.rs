@@ -178,7 +178,7 @@ impl Shared {
 
     /// Someone connected to us and wants to pair.
     pub(crate) fn pair_in(self: &Arc<Self>, stream: TcpStream) -> Result<()> {
-        let (reader, mut writer, key, number) = secure::pair(stream.try_clone()?, Role::Listener, &self.identity)?;
+        let (mut reader, mut writer, key, number) = secure::pair(stream.try_clone()?, Role::Listener, &self.identity)?;
         let id = hex(&key);
         let called = {
             let state = self.state();
@@ -187,7 +187,11 @@ impl Shared {
         let asking = called.is_some();
         // The name follows in a moment. Nothing is shown before that.
         let Some(cancel) = called.or_else(|| self.begin(Some(id), String::new(), true)) else {
-            return writer.write(&[PairMessage::Busy]);
+            writer.write(&[PairMessage::Busy])?;
+            // Take in their introduction. Hanging up on something unread makes
+            // Windows drop our answer as well, before they have seen it.
+            let _ = reader.read::<PairMessage>();
+            return Ok(());
         };
         let result = cancel.watch(&stream).and_then(|()| self.agree(reader, writer, key, number, &cancel, asking, ""));
         self.end(&cancel, result);
