@@ -30,7 +30,7 @@
 
 | | First start | Then |
 | --- | --- | --- |
-| **Mac** | Move it to *Applications* and open it. Then *System Settings › Privacy & Security ›* **Open Anyway** | Allow *Accessibility*, *Input Monitoring* and your local network |
+| **Mac** | Move it to *Applications* and open it. Then *System Settings › Privacy & Security ›* **Open Anyway** | Allow *Input Monitoring*, *Accessibility* and your local network |
 | **Windows** | **More info › Run anyway** | Find the icon next to the clock, maybe behind the `^` |
 
 **2. Click Connect** on either one, and compare the numbers. You do this once.
@@ -77,7 +77,7 @@
 <summary><b>It stopped working after an update</b></summary>
 <br>
 
-On the Mac, allow it under *Accessibility* again and connect once more. An app that is not signed needs that after every update.
+On the Mac, the old switches still look on, but belong to the old version. Quit Abrakeydabra, and remove it with the minus button under both *Input Monitoring* and *Accessibility*. Open it, allow both again and connect once more. An app that is not signed needs that after every update.
 
 </details>
 
