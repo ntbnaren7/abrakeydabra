@@ -48,6 +48,10 @@ rm -rf dist/dmg
 mkdir dist/dmg
 ditto "$app" dist/dmg/Abrakeydabra.app
 ln -s /Applications dist/dmg/Applications
+# The guide for the warning on the first start: see mac/window.
+mkdir dist/dmg/.background
+cp mac/window/window.tiff dist/dmg/.background/
+cp mac/window/arrangement dist/dmg/.DS_Store
 hdiutil create -quiet -ov -volname Abrakeydabra -srcfolder dist/dmg -format UDZO "dist/Abrakeydabra-$version-mac.dmg"
 rm -rf dist/dmg
 shasum -a 256 "dist/Abrakeydabra-$version-mac.dmg"

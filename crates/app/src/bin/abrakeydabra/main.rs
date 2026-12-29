@@ -11,15 +11,16 @@ use abrakeydabra::config::{self, Config};
 use abrakeydabra::engine::{Engine, Link, OnlyCopy, Status};
 use abrakeydabra::icon::{self, Look};
 use abrakeydabra::vault::Owner;
-use abrakeydabra::{discovery, platform, short};
+use abrakeydabra::{discovery, platform, short, update};
 use anyhow::Result;
 use log_file::LogFile;
 use panel::Panel;
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tao::event::{Event as LoopEvent, StartCause, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -37,6 +38,28 @@ enum UserEvent {
     IconClicked,
     Menu(MenuId),
     SettingsFile,
+    Update(Update),
+}
+
+/// How far the search for a newer version is. The panel shows it.
+#[derive(Clone, Serialize)]
+#[serde(tag = "step", rename_all = "lowercase")]
+enum Update {
+    Idle,
+    Looking,
+    /// There is nothing newer.
+    None,
+    Found {
+        version: String,
+        /// Otherwise the download page opens.
+        installs: bool,
+    },
+    Getting,
+    Failed {
+        why: String,
+    },
+    /// Installed. The app only has to start again.
+    Done,
 }
 
 fn main() {
@@ -106,7 +129,7 @@ fn run() -> Result<()> {
                 let made = (|| {
                     let only = only.take().expect("runs once")?;
                     let engine = Engine::start(only, Owner::App, capture, notify.clone())?;
-                    let mut app = App::new(engine, Panel::new(target, proxy.clone())?)?;
+                    let mut app = App::new(engine, Panel::new(target, proxy.clone())?, proxy.clone())?;
                     // First launch: a silent new icon would be easy to miss.
                     if app.before.link == Link::Nearby {
                         app.open_panel(true);
@@ -128,6 +151,16 @@ fn run() -> Result<()> {
             (LoopEvent::UserEvent(UserEvent::SettingsFile), Some(a)) => a.check_settings_file(),
             (LoopEvent::UserEvent(UserEvent::Engine), Some(a)) => a.refresh(),
             (LoopEvent::UserEvent(UserEvent::Panel(text)), Some(a)) => quit = a.panel_says(&text),
+            (LoopEvent::UserEvent(UserEvent::Update(update)), Some(a)) => {
+                quit = matches!(update, Update::Done);
+                a.update = update;
+                a.draw_panel();
+                #[cfg(target_os = "macos")]
+                if quit {
+                    log::info!("updated; starting again");
+                    platform::open_again();
+                }
+            }
             (LoopEvent::UserEvent(UserEvent::IconClicked), Some(a)) => a.icon_clicked(),
             (LoopEvent::UserEvent(UserEvent::Menu(id)), Some(a)) => {
                 if id == *a.open.id() {
@@ -176,6 +209,8 @@ struct App {
     quit: MenuItem,
     look: Option<Look>,
     panel: Panel,
+    events: EventLoopProxy<UserEvent>,
+    update: Update,
     /// The page has loaded.
     ready: bool,
     before: Status,
@@ -193,7 +228,7 @@ struct App {
 }
 
 impl App {
-    fn new(engine: Engine, panel: Panel) -> Result<Self> {
+    fn new(engine: Engine, panel: Panel, events: EventLoopProxy<UserEvent>) -> Result<Self> {
         // The right mouse button. Everything else is in the panel.
         let open = MenuItem::new("Open Abrakeydabra", true, None);
         let quit = MenuItem::new("Quit", true, None);
@@ -214,6 +249,8 @@ impl App {
             quit,
             look: None,
             panel,
+            events,
+            update: Update::Idle,
             ready: false,
             before,
             used: false,
@@ -305,6 +342,8 @@ impl App {
             "pointer": self.config.pointer_speed,
             "scroll": self.config.scroll_speed,
             "login": self.login,
+            "version": env!("CARGO_PKG_VERSION"),
+            "update": self.update,
         });
         if let (Value::Object(state), Value::Object(more)) = (&mut state, more) {
             state.extend(more);
@@ -418,6 +457,7 @@ impl App {
                     desktop::message("Could not open the log", &format!("{e:#}"));
                 }
             }
+            "update" => self.look_for_update(),
             // The address is here and not in the message, so the panel cannot choose it.
             "privacy" => {
                 if let Err(e) = desktop::open_page(PRIVACY) {
@@ -427,6 +467,37 @@ impl App {
             other => log::warn!("the panel said {other:?}"),
         }
         false
+    }
+
+    /// Looks for a newer version, or installs the one that was found.
+    fn look_for_update(&mut self) {
+        let found = match &self.update {
+            Update::Looking | Update::Getting | Update::Done => return,
+            Update::Found { installs: false, .. } => {
+                if let Err(e) = desktop::open_page(&update::page()) {
+                    desktop::message("Could not open the page", &format!("{e:#}\n\n{}", update::page()));
+                }
+                return;
+            }
+            Update::Found { version, .. } => Some(version.clone()),
+            Update::Idle | Update::None | Update::Failed { .. } => None,
+        };
+        self.update = if found.is_some() { Update::Getting } else { Update::Looking };
+        self.draw_panel();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let result = match found {
+                Some(version) => update::install(&version).map(|()| Update::Done),
+                None => update::newer().map(|newer| match newer {
+                    Some(version) => Update::Found { version, installs: update::can_install() },
+                    None => Update::None,
+                }),
+            };
+            let _ = events.send_event(UserEvent::Update(result.unwrap_or_else(|e| {
+                log::warn!("update: {e:#}");
+                Update::Failed { why: e.to_string() }
+            })));
+        });
     }
 
     fn set(&mut self, values: &Value) {

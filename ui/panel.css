@@ -156,7 +156,7 @@
 
 /* Rows in a group, with a hairline between them */
 .group { border-radius: 12px; background: var(--card); overflow: hidden; }
-.group + .group, .hint + .group { margin-top: 10px; }
+.group + .group, .hint + .group, .notice + .group { margin-top: 10px; }
 .group > * { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 36px; padding: 0 12px; }
 .panel .group > * { padding: 0 12px; text-align: left; }
 .group > * + *::after { content: ""; position: absolute; left: 12px; right: 0; top: 0; height: .5px; background: var(--line); }
@@ -164,6 +164,10 @@
 .panel button.row:hover { background: var(--fill); } .panel button.row:active { background: var(--press); }
 .row .i { width: 14px; height: 14px; color: var(--soft); opacity: .7; }
 .panel .row.bad { color: var(--bad); }
+.row output { color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
+.panel .row.good { color: var(--link); font-weight: 600; }
+.panel .row.busy { background: none; color: var(--soft); } .row.busy output { opacity: 0; }
+.row .i-busy { width: 16px; height: 16px; opacity: 1; position: absolute; right: 12px; } .row:not(.busy) .i-busy { display: none; }
 .group .device { min-height: 52px; animation: enter .3s cubic-bezier(.2, .7, .2, 1); --from: 0, 6px; }
 .device > span { flex: 1; min-width: 0; }
 .found { max-height: 220px; overflow-y: auto; }

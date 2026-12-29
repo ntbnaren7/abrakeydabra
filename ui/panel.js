@@ -19,9 +19,12 @@
 //        dials (this computer can connect to an address), address (its own),
 //        controlling, controlled, capturing, missing (name of a macOS permission),
 //        fresh (just paired, not used yet),
-//        hotkey, swap, pointer, scroll, login
+//        hotkey, swap, pointer, scroll, login, version (of this app),
+//        update { step 'idle' | 'looking' | 'none' (nothing newer) | 'found' (version,
+//               installs: false opens the download page) | 'getting' | 'failed' (why) | 'done' }
 // send(action, value): switch, connect id, connect-address text, allow, refuse,
 //        cancel, forget, permission, set {name: value}, settings-file, log, quit, close,
+//        update (look for a newer version, or install the one found),
 //        browse true/false (the list of computers is on screen or not)
 
 const SPEEDS = [['Slowest', 0.5], ['Slower', 0.75], ['Normal', 1], ['Faster', 1.5], ['Fastest', 2]]
@@ -77,6 +80,8 @@ function mountPanel(root, send) {
       <h3 data-id="group"></h3>
       <div class="group">${speed('pointer', 'Pointer Speed')}${speed('scroll', 'Scroll Speed')}${toggle('swap')}</div>
       <div class="group">${toggle('login')}${row('other', 'Connect Another Computer', 'next')}${row('forget')}</div>
+      <div class="group"><button type="button" class="row" data-id="update"><span data-id="update-text"></span><output data-id="version"></output>${icon('busy')}</button></div>
+      ${notice('update-error')}
       <div class="group">${row('file', 'Settings File', 'open')}${row('log', 'Log', 'open')}${row('privacy', 'Privacy', 'open')}${row('quit', 'Quit Abrakeydabra')}</div>
     </div>`
 
@@ -181,6 +186,16 @@ function mountPanel(root, send) {
     text('login-text', mac ? 'Open at Login' : 'Start with Windows')
     el.swap.checked = s.swap
     el.login.checked = s.login
+    const update = s.update || { step: 'idle' }
+    const busy = ['looking', 'getting', 'done'].includes(update.step)
+    reword('update-text', {
+      looking: 'Looking for Updates', none: 'Up to Date', found: `${update.installs ? 'Update to' : 'Get'} ${update.version}`, getting: 'Updating', done: 'Starting Again',
+    }[update.step] || 'Check for Updates')
+    text('version', s.version || '')
+    el.update.disabled = busy
+    el.update.classList.toggle('busy', busy)
+    el.update.classList.toggle('good', update.step === 'found')
+    warn('update-error', update.step === 'failed' && update.why)
     for (const name of ['pointer', 'scroll']) {
       const near = SPEEDS.reduce((a, b, i) => (Math.abs(b[1] - s[name]) < Math.abs(SPEEDS[a][1] - s[name]) ? i : a), 0)
       el[name].value = near
@@ -286,6 +301,7 @@ function mountPanel(root, send) {
   el.quit.onclick = () => send('quit')
   el.file.onclick = () => send('settings-file')
   el.log.onclick = () => send('log')
+  el.update.onclick = () => send('update')
   el.privacy.onclick = () => send('privacy')
   for (const name of ['swap', 'login']) el[name].onchange = e => send('set', { [name]: e.target.checked })
   for (const name of ['pointer', 'scroll']) el[name].oninput = e => send('set', { [name]: SPEEDS[e.target.value][1] })

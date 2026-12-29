@@ -33,6 +33,12 @@
 | **Mac** | Move it to *Applications* and open it. Then *System Settings › Privacy & Security ›* **Open Anyway** | Allow *Accessibility* and your local network |
 | **Windows** | **More info › Run anyway** | Find the icon next to the clock, maybe behind the `^` |
 
+The Mac’s warning comes once, on the first start. To skip it, paste this into the Terminal instead of downloading. It checks the app’s certificate before it installs anything. Here is [the script](scripts/install-mac.sh).
+
+```sh
+curl -fsSL https://abrakeydabra.vercel.app/install | sh
+```
+
 **2. Click Connect** on either one, and compare the numbers. You do this once.
 
 <p align="center">
@@ -61,7 +67,7 @@
   <tr><td><b>On a Mac keyboard</b></td><td>Alt is the Option key</td></tr>
   <tr><td><b>Shortcuts</b></td><td>Command and Ctrl trade places. You can turn that off</td></tr>
   <tr><td><b>The icon</b></td><td>Faint: not connected. Solid: connected. Colored: you are on the other computer</td></tr>
-  <tr><td><b>The gear</b></td><td>Speeds, start at login, quit</td></tr>
+  <tr><td><b>The gear</b></td><td>Speeds, start at login, updates, quit</td></tr>
 </table>
 
 <details>
@@ -77,7 +83,7 @@
 <summary><b>It stopped working after an update</b></summary>
 <br>
 
-After the step from 0.1.0 to a newer version, connect the two computers once more. From then on, the Mac keeps the connection when you update.
+After the step from 0.1.0 to a newer version, connect the two computers once more. From then on, the Mac keeps the connection when you update. Use *Check for Updates* behind the gear: on a Mac it installs the new version, on Windows it opens the download page.
 
 If you build the app yourself, macOS takes each build for a new app, and you connect again each time. The old switch still looks on, but belongs to the old build. Quit Abrakeydabra, remove it with the minus button under *Accessibility*, and under *Input Monitoring* if it is there. Then open it and allow *Accessibility* again.
 

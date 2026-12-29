@@ -7,6 +7,7 @@ pub mod engine;
 pub mod icon;
 mod pairing;
 pub mod platform;
+pub mod update;
 pub mod vault;
 
 /// "MacBook-Air.local" is an address; people want the name.

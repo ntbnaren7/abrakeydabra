@@ -19,6 +19,10 @@ computer.
 **Local network addresses.** The app needs the address of the other computer, such as
 192.168.1.20, to reach it. It does not read the name or the password of your Wi-Fi.
 
+**Updates.** The app never looks for them by itself. When you press *Check for Updates*, it
+asks GitHub for the latest version, and on a Mac it can download it from there. As with any
+download, GitHub then sees your internet address.
+
 ## What stays on your computer
 
 Your settings, the last address of the other computer, and the pairing. The pairing is a
@@ -37,7 +41,7 @@ delete the folder `abrakeydabra` in `~/Library/Application Support` on a Mac, or
 **Microsoft.** On Windows, the panel is drawn by WebView2, a part of Windows. Depending on
 your Windows settings, it may send diagnostic data to Microsoft. We don't receive it.
 
-**GitHub.** Downloads, source code and bug reports are on GitHub, under
+**GitHub.** Downloads, updates, source code and bug reports are on GitHub, under
 [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 Bug reports are public.
 
