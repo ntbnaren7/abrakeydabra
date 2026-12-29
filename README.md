@@ -16,7 +16,7 @@ half, and your pointer crosses over.
 - **Nothing to type in.** The computers find each other. Click *Connect*, check that both
   show the same number, done.
 - **Private.** Everything goes straight from one to the other, encrypted. No account, no
-  server.
+  server. [What the app knows and keeps](PRIVACY.md).
 - **Small.** One program in the menu bar or tray. Free and open source.
 
 **Status: early.** It lives in the menu bar (Mac) and the tray (Windows). See
@@ -99,3 +99,6 @@ Found a security problem? [Report it privately](SECURITY.md).
 
 [MIT](LICENSE). The Windows app contains the [Inter](https://rsms.me/inter/) typeface,
 under the [SIL Open Font License](https://openfontlicense.org).
+
+Abrakeydabra is an independent project. Mac and macOS are trademarks of Apple Inc. Windows is
+a trademark of Microsoft Corporation. Neither company made, approved or sponsored it.
