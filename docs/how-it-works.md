@@ -232,7 +232,9 @@ length, so one port is enough.
 the keyboard. The OS releases the lock even after a crash.
 
 **The logo** is a mouse pointer that is also the letter A. Its left half is the
-Mac, soft and silver; its right half is Windows, crisp, blue and cut like a window.
+Mac, soft and whole; its right half is Windows, crisp and cut like a window. The gap
+between them leans like the seam of the panel. The app icon puts it on the two halves of
+the panel, black on silver and white on blue, like the pointers of the two systems.
 It is drawn by code (`icon.rs`), so it is sharp at every size. On a Mac the menu bar
 version is a "template": pure black, which macOS recolors for light and dark menu
 bars. Windows does not recolor, so there it uses colors that show up on both. While

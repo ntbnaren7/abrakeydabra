@@ -96,7 +96,7 @@
   // ---- The pretend desktops
 
   // The same shapes as crates/app/src/icon.rs.
-  const mark = (left, right) => `<path fill="${left}" d="M-2-33.500C-2-37-5.200-37.300-6.600-34.300L-34.500 26.500C-37 32-33.500 36.500-28.300 36.500C-24.600 36.500-22.300 35-20.600 31.800L-3.600 2.500C-2.400 .4-2-1-2-3.500Z"/><path fill="${right}" d="M2-36.500H4.500L20.100 .7H2ZM3 3.300H21.300L36 36.500H22Z"/>`
+  const mark = (left, right) => `<path fill="${left}" d="M4.14 -34.06L-2.66 -1.88A3 3 0 0 1 -2.93 -1.12L-20.25 32.39A7.6 7.6 0 0 1 -33.69 25.29L-.69 -35.84A2.6 2.6 0 0 1 4.14 -34.06Z"/><path fill="${right}" d="M11.16-36.5H13.8L22 .7H3.25ZM3.2 3.3H23L36 36.5H22Z"/>`
   const plain = (left, right) => `<svg viewBox="-40 -40 80 80">${mark(left, right)}</svg>`
   const badge = (tile, left, right) => `<svg viewBox="-50 -50 100 100"><rect x="-50" y="-50" width="100" height="100" rx="24" fill="${tile}"/><g transform="scale(.86)">${mark(left, right)}</g></svg>`
   // While you are on the other computer, the icon is a tile in that one's color.

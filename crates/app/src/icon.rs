@@ -3,7 +3,8 @@
 //!
 //! A mouse pointer that is also the letter A. The left half is the Mac: soft,
 //! whole and silver. The right half is Windows: crisp, blue and cut like a
-//! window. `ui/logo.svg` and `ui/preview.js` draw the same shapes.
+//! window. They meet at the slanted seam that also divides the panel.
+//! `ui/logo.svg` and `ui/preview.js` draw the same shapes.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -23,7 +24,7 @@ const WHITE: Color = rgb(0xFFFFFF);
 const STEEL: Color = rgb(0x6B7080);
 const BLUE: Color = rgb(0x1C86F5);
 
-/// Colors from top to bottom.
+/// From one color to another.
 type Fade = [Color; 2];
 
 const fn rgb(hex: u32) -> Color {
@@ -35,8 +36,8 @@ const fn rgb(hex: u32) -> Color {
 /// there the mark uses colors that show up on both.
 pub fn tray(size: u32, look: Look, mac: bool) -> Vec<u8> {
     let (left, right) = match (look, mac) {
-        (Look::Away, true) => return render(size, |x, y| tile(x, y, [BLUE; 2], [[WHITE; 2]; 2], 0.86)),
-        (Look::Away, false) => return render(size, |x, y| tile(x, y, [STEEL; 2], [[WHITE; 2]; 2], 0.86)),
+        (Look::Away, true) => return render(size, |x, y| tile(x, y, BLUE)),
+        (Look::Away, false) => return render(size, |x, y| tile(x, y, STEEL)),
         (Look::Off, true) => ([0.0, 0.0, 0.0, 0.4], [0.0, 0.0, 0.0, 0.4]),
         (Look::Ready, true) => ([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]),
         (Look::Off, false) => (rgb(0x8E8E99), rgb(0x8E8E99)),
@@ -52,23 +53,65 @@ pub fn tray(size: u32, look: Look, mac: bool) -> Vec<u8> {
 /// The app's own icon. macOS expects some empty space around it.
 pub fn app(size: u32, margin: f64) -> Vec<u8> {
     let inner = 1.0 - 2.0 * margin;
-    let night = [rgb(0x2B2C34), rgb(0x0E0E12)];
-    let halves = [[WHITE, rgb(0xB0B3BF)], [rgb(0x54D1FF), rgb(0x0A6FE8)]];
-    render(size, |x, y| tile((x - margin) / inner, (y - margin) / inner, night, halves, 0.926))
+    render(size, |x, y| {
+        let (x, y) = ((x - margin) / inner, (y - margin) / inner);
+        if in_tile(x, y) { slabs((x - 0.5) * 108.0, (y - 0.5) * 108.0) } else { CLEAR }
+    })
 }
 
-/// The mark on a rounded square that fills 0 to 1.
-fn tile(x: f64, y: f64, back: Fade, halves: [Fade; 2], scale: f64) -> Color {
+/// The two halves of the panel, silver and blue glass, with the mark on them:
+/// black on the Mac's side and white on the other, like the pointers of the two
+/// systems. The tile is 108 wide and high, around (0, 0).
+fn slabs(x: f64, y: f64) -> Color {
+    const NIGHT: Color = rgb(0x0B0C10);
+    const GAP: f64 = 1.5;
+    if let Some(side) = half(x / 1.04, y / 1.04) {
+        return [rgb(0x0D0E12), WHITE][side];
+    }
+    let across = |x0: f64, y0: f64, w: f64, h: f64| ((x - x0) / w + (y - y0) / h) / 2.0;
+    let edge = x - seam(y);
+    if edge > GAP {
+        // Glass, with one cut that runs on through the mark.
+        return match y {
+            y if y < 0.7 => fade([rgb(0x5FD2FF), rgb(0x1B86F5)], across(0.0, -54.0, 54.0, 55.0)),
+            y if y > 3.3 => fade([rgb(0x2388F4), rgb(0x0747B8)], across(-10.0, 3.0, 64.0, 51.0)),
+            _ => NIGHT,
+        };
+    }
+    // Silver, with soft corners at the seam and the curves of a landscape.
+    const ROUND: f64 = 13.0;
+    let (dx, dy) = (edge + GAP + ROUND, y.abs() - 54.0 + ROUND);
+    if edge > -GAP || (dx > 0.0 && dy > 0.0 && dx.hypot(dy) > ROUND) {
+        return NIGHT;
+    }
+    let hill = |cx: f64, cy: f64, r: f64| (x - cx).hypot(y - cy) < r;
+    match () {
+        _ if hill(2.0, 92.0, 50.0) => fade([WHITE, rgb(0xC9CDD7)], across(-48.0, 42.0, 100.0, 100.0)),
+        _ if hill(-40.0, 66.0, 54.0) => fade([rgb(0xECEEF2), rgb(0xAEB3C2)], across(-94.0, 12.0, 108.0, 108.0)),
+        _ => fade([rgb(0xE8EAEF), rgb(0xA3A8B8)], across(-54.0, -54.0, 65.0, 108.0)),
+    }
+}
+
+/// Where the two halves meet. It leans like the seam of the panel.
+fn seam(y: f64) -> f64 {
+    -0.2126 * y
+}
+
+/// The white mark on a tile of one color.
+fn tile(x: f64, y: f64, back: Color) -> Color {
+    const SCALE: f64 = 0.86;
+    match half((x - 0.5) * 100.0 / SCALE, (y - 0.5) * 100.0 / SCALE) {
+        _ if !in_tile(x, y) => CLEAR,
+        Some(_) => WHITE,
+        None => back,
+    }
+}
+
+/// A rounded square that fills 0 to 1.
+fn in_tile(x: f64, y: f64) -> bool {
     const ROUND: f64 = 0.23;
     let (dx, dy) = ((x - 0.5).abs() - 0.5 + ROUND, (y - 0.5).abs() - 0.5 + ROUND);
-    if dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) > ROUND {
-        return CLEAR;
-    }
-    let my = (y - 0.5) * 100.0 / scale;
-    match half((x - 0.5) * 100.0 / scale, my) {
-        Some(i) => fade(halves[i], (my + 37.0) / 74.0),
-        None => fade(back, y),
-    }
+    dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) <= ROUND
 }
 
 fn fade([from, to]: Fade, t: f64) -> Color {
@@ -79,11 +122,11 @@ fn fade([from, to]: Fade, t: f64) -> Color {
 /// Which half of the mark is at this point, if any? The mark is about 74 high
 /// and wide, around (0, 0).
 fn half(x: f64, y: f64) -> Option<usize> {
-    if x < 0.0 {
+    if x < seam(y) {
         // The Mac half: a triangle with a generous rounding that shrinks
         // towards the tip.
         const CORNERS: [(f64, f64, f64); 4] =
-            [(-4.6, -34.0, 2.6), (-27.9, 28.9, 7.6), (-5.0, -4.0, 3.0), (-4.6, -34.0, 2.6)];
+            [(1.6, -34.6, 2.6), (-27.0, 28.9, 7.6), (-5.6, -2.5, 3.0), (1.6, -34.6, 2.6)];
         let round = CORNERS.windows(2).any(|c| {
             let ((ax, ay, ar), (bx, by, br)) = (c[0], c[1]);
             let t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax).powi(2) + (by - ay).powi(2));
@@ -93,8 +136,8 @@ fn half(x: f64, y: f64) -> Option<usize> {
         return (round || inside(x, y, &CORNERS.map(|(x, y, _)| (x, y)))).then_some(0);
     }
     // The Windows half: two panes.
-    let upper = [(2.0, -36.5), (4.5, -36.5), (20.1, 0.7), (2.0, 0.7), (2.0, -36.5)];
-    let lower = [(3.0, 3.3), (21.3, 3.3), (36.0, 36.5), (22.0, 36.5), (3.0, 3.3)];
+    let upper = [(11.16, -36.5), (13.8, -36.5), (22.0, 0.7), (3.25, 0.7), (11.16, -36.5)];
+    let lower = [(3.2, 3.3), (23.0, 3.3), (36.0, 36.5), (22.0, 36.5), (3.2, 3.3)];
     (inside(x, y, &upper) || inside(x, y, &lower)).then_some(1)
 }
 
@@ -146,7 +189,7 @@ mod tests {
 
     #[test]
     fn the_mark_has_a_whole_half_and_a_cut_half() {
-        assert_eq!((half(-5.0, -20.0), half(5.0, -20.0)), (Some(0), Some(1)));
+        assert_eq!((half(-3.0, -20.0), half(12.0, -20.0)), (Some(0), Some(1)));
         assert_eq!((half(-28.0, 30.0), half(28.0, 30.0)), (Some(0), Some(1))); // feet
         assert_eq!((half(-10.0, 2.0), half(10.0, 2.0)), (Some(0), None)); // the cut
         assert_eq!((half(0.0, 0.0), half(0.0, 25.0)), (None, None)); // between them

@@ -1,11 +1,23 @@
-<img src="ui/logo.svg" alt="" width="96">
+<p align="center"><img src="ui/logo.svg" alt="" width="112"></p>
+<h1 align="center">Abrakeydabra</h1>
+<p align="center"><em>Say the magic word. Your keyboard's on the other laptop.</em></p>
 
-# Abrakeydabra
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/switch-dark.png">
+    <img src="docs/pictures/switch-light.png" width="720" alt="The panel before and after a switch. First the silver Mac half is lit and holds the pointer. Then the blue PC half is lit and the same pointer is there.">
+  </picture>
+</p>
 
-*Say the magic word. Your keyboard's on the other laptop.*
+Use either laptop's keyboard and trackpad or mouse on the other. It works in both
+directions between a Mac and a Windows PC. Press **Ctrl+Alt+Space**, or click the other
+half, and your pointer crosses over.
 
-Use either laptop's keyboard and trackpad or mouse on the other. Works in both
-directions between a Mac and a Windows PC. One hotkey switches.
+- **Nothing to type in.** The computers find each other. Click *Connect*, check that both
+  show the same number, done.
+- **Private.** Everything goes straight from one to the other, encrypted. No account, no
+  server.
+- **Small.** One program in the menu bar or tray. Free and open source.
 
 **Status: early.** It lives in the menu bar (Mac) and the tray (Windows). See
 [what is missing](#not-there-yet).
@@ -22,6 +34,13 @@ Open it on both computers, on the same network.
 3. They find each other. Click **Connect** on either one. Both show a number. If it is
    the same, click **It Matches** there and **Allow** on the other. That is needed once.
    After that they connect by themselves.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/pair-dark.png">
+    <img src="docs/pictures/pair-light.png" width="720" alt="Pairing: both computers show the number 862 273, and each asks to confirm it.">
+  </picture>
+</p>
 
 If they do not find each other (some networks keep computers apart), choose *Show this
 Mac's address* on the Mac and *Enter an address* on the PC.
