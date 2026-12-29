@@ -13,10 +13,12 @@
 //             'waiting'    knows its peer, cannot reach it right now
 //             'connected',
 //        nearby [{ id, name, os }], number (shown on both while pairing),
+//        asking (this computer asked to pair, so the other one's button is "Allow"),
 //        problem (why waiting will not help), error (why connecting failed),
 //        known (name of the paired computer, whatever link says),
 //        dials (this computer can connect to an address), address (its own),
-//        controlling, controlled, capturing, fresh (just paired, not used yet),
+//        controlling, controlled, capturing, missing (names of macOS permissions),
+//        fresh (just paired, not used yet),
 //        hotkey, swap, pointer, scroll, login
 // send(action, value): switch, connect id, connect-address text, allow, refuse,
 //        cancel, forget, permission, set {name: value}, settings-file, log, quit, close,
@@ -50,7 +52,7 @@ function mountPanel(root, send) {
     <div class="view permission">
       <h2 data-id="permission-title"></h2>
       <p class="hint" data-id="permission-text"></p>
-      <div class="group" data-id="permission-list"><span>Input Monitoring</span><span>Accessibility</span></div>
+      <div class="group" data-id="permission-list"></div>
       <div class="foot">${push('permission', 'Open System Settings', 'primary')}${gear}</div>
     </div>
     <div class="view nearby">
@@ -93,7 +95,7 @@ function mountPanel(root, send) {
   let state = {}
   let drawnView = '', height = 0
   let view = 'home' // what the user opened: home, nearby, address or settings
-  let drawnFound = '', browsing = false, question = '', forgetting = false
+  let drawnFound = '', drawnMissing = '', browsing = false, question = '', forgetting = false
 
   function go(next) {
     view = next
@@ -131,6 +133,12 @@ function mountPanel(root, send) {
 
     text('permission-title', mac ? 'Permission needed' : 'Starting')
     text('permission-text', mac ? 'To share this keyboard and pointer, turn on Abrakeydabra under:' : 'Connecting to the keyboard and mouse.')
+    // Only what is still missing. Before macOS has answered, both.
+    const missing = s.missing?.length ? s.missing : ['Input Monitoring', 'Accessibility']
+    if (drawnMissing !== missing.join()) {
+      drawnMissing = missing.join()
+      el['permission-list'].replaceChildren(...missing.map(name => Object.assign(document.createElement('span'), { textContent: name })))
+    }
     el['permission-list'].hidden = el.permission.parentNode.hidden = !mac
 
     const found = s.nearby || []
@@ -154,7 +162,7 @@ function mountPanel(root, send) {
       const [title, body, warning, no, yes] = {
         asked: [`Allow ${peer} to connect?`, 'Only if it shows this number too.', `It will be able to control ${here}.`, 'Don’t Allow', 'Allow'],
         confirm: [`Is this number on ${peer}?`, 'Look at its screen and compare.', 'If not, another computer may be posing as it.', 'Cancel', 'It Matches'],
-        asking: [s.number ? `Waiting for ${peer}` : `Calling ${peer}`, s.number ? 'Choose Allow there to finish.' : 'This takes a few seconds.', '', 'Cancel', ''],
+        asking: [s.number ? `Waiting for ${peer}` : `Calling ${peer}`, s.number ? `Choose “${s.asking ? 'Allow' : 'It Matches'}” there to finish.` : 'This takes a few seconds.', '', 'Cancel', ''],
       }[s.link]
       reword('ask-title', title)
       reword('ask-text', warning ? `${body} ${warning}` : body)

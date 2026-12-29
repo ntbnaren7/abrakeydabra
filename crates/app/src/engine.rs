@@ -70,8 +70,12 @@ pub struct Status {
     pub fresh: bool,
     pub controlling: bool,
     pub controlled: bool,
+    /// This computer asked to pair, so the other one says "Allow", not "It Matches".
+    pub asking: bool,
     /// False until the OS lets us see input.
     pub capturing: bool,
+    /// The permissions that are in the way, as macOS calls them.
+    pub missing: Vec<&'static str>,
 }
 
 /// Called whenever `status()` may have changed.
@@ -181,6 +185,7 @@ pub(crate) struct Shared {
     router: Arc<Mutex<Router>>,
     injector: Sender<Command>,
     capturing: AtomicBool,
+    missing: Mutex<Vec<&'static str>>,
     notify: Notify,
 }
 
@@ -293,6 +298,7 @@ impl Engine {
             router: Arc::new(Mutex::new(router)),
             injector,
             capturing: AtomicBool::new(!capture),
+            missing: Mutex::default(),
             notify,
         });
 
@@ -359,7 +365,9 @@ impl Engine {
             fresh: s.fresh,
             controlling,
             controlled,
+            asking: pairing.is_some_and(|p| p.asking),
             capturing: self.shared.capturing.load(Ordering::SeqCst),
+            missing: self.shared.missing.lock().unwrap().clone(),
         }
     }
 
@@ -369,7 +377,11 @@ impl Engine {
     }
 
     pub fn switch(&self) {
-        self.shared.router.lock().unwrap().switch();
+        let mut router = self.shared.router.lock().unwrap();
+        // Without the hotkey there would be no way back from here.
+        if self.shared.capturing.load(Ordering::SeqCst) || router.is_controlling() {
+            router.switch();
+        }
     }
 
     /// The list of computers is, or is no longer, on screen.
@@ -465,19 +477,36 @@ impl Engine {
 /// On a Mac this fails until the user grants permission, possibly minutes
 /// after launch, so keep trying instead of asking for a restart.
 fn keep_capturing(shared: &Shared) {
-    let mut told = false;
+    let mut told = String::new();
+    let mut tell = |e: String| {
+        if told != e {
+            log::warn!("{e}");
+            told = e;
+        }
+    };
     loop {
+        let missing = platform::missing_permissions();
+        let news = *shared.missing.lock().unwrap() != missing;
+        if news {
+            *shared.missing.lock().unwrap() = missing.clone();
+            shared.changed();
+        }
+        if !missing.is_empty() {
+            tell(format!("waiting for a permission: {}", missing.join(", ")));
+            thread::sleep(Duration::from_secs(2));
+            continue;
+        }
         let ready = || {
             shared.capturing.store(true, Ordering::SeqCst);
             shared.changed();
             log::info!("input capture is on");
         };
-        if let Err(e) = platform::capture(shared.router.clone(), ready)
-            && !std::mem::replace(&mut told, true)
-        {
-            log::warn!("{e:#}");
+        if let Err(e) = platform::capture(shared.router.clone(), ready) {
+            tell(format!("{e:#}"));
         }
-        shared.capturing.store(false, Ordering::SeqCst);
+        if shared.capturing.swap(false, Ordering::SeqCst) {
+            shared.changed();
+        }
         thread::sleep(Duration::from_secs(2));
     }
 }

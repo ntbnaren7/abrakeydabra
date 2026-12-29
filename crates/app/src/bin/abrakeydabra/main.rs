@@ -404,7 +404,7 @@ impl App {
                     desktop::message("Could not forget this computer", &format!("{e:#}"));
                 }
             }
-            "permission" => desktop::open_permissions(),
+            "permission" => desktop::open_permissions(&self.before.missing),
             "set" => self.set(&value),
             "settings-file" => {
                 // Write it first, so there is something to edit.
@@ -517,7 +517,9 @@ mod tests {
             error: None,
             controlling,
             controlled,
+            asking: false,
             capturing: true,
+            missing: vec![],
         };
         let say = |a, b| note(&a, &b).map(|(_, words)| words);
         assert_eq!(say(status(false, false), status(true, false)).unwrap(), "Controlling MacBook-Air");

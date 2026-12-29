@@ -251,6 +251,17 @@ version switched its event tap on again each time macOS paused it, and that froz
 Mac. Now the app ends at once and starts again without the tap. macOS announces such
 changes to all programs, so this takes a moment and not a timeout.
 
+**Both permissions count.** With Accessibility but without Input Monitoring, macOS still
+gives the app an event tap and reports no error. It only leaves out the key presses, so
+everything seems to work until you press the hotkey. The app therefore asks macOS which
+events its tap really gets. While a permission is missing, it names that one and does not
+let you switch away, because the hotkey could not bring you back.
+
+**A key has only its own marks.** macOS marks arrows and F keys with "fn". An event made by
+a program starts out with the flags the key before it left behind, so an F after an arrow
+became fn+F, which means full screen. The marks now come from a table, and a test compares
+that with what macOS says about each key.
+
 **Permissions and signatures.** macOS ties the Accessibility permission to an
 app's signature, and the keychain does the same with our entry. Without a paid
 Developer ID the signature is different for each build, so a rebuilt app must be

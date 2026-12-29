@@ -36,11 +36,26 @@ unsafe extern "C" {
     fn CGPreflightPostEventAccess() -> bool;
     fn CGRequestListenEventAccess() -> bool;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    fn CGGetEventTapList(room: u32, taps: *mut TapInfo, count: *mut u32) -> i32;
     fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     fn CGEventSourceSetLocalEventsSuppressionInterval(source: *mut c_void, seconds: f64);
     // Private, but the only way for a background app to hide the pointer.
     fn _CGSDefaultConnection() -> i32;
     fn CGSSetConnectionProperty(me: i32, target: i32, key: CFStringRef, value: CFTypeRef) -> i32;
+}
+
+/// What macOS tells about an event tap (`CGEventTapInformation`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct TapInfo {
+    id: u32,
+    location: u32,
+    options: u32,
+    events: u64,
+    owner: i32,
+    target: i32,
+    enabled: bool,
+    latency: [f32; 3],
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -114,25 +129,56 @@ pub fn prepare() -> Result<()> {
     Ok(())
 }
 
-/// The first permission that is missing, as the settings page calls it.
-pub fn missing_permission() -> &'static str {
-    if unsafe { CGPreflightListenEventAccess() } { "Privacy_Accessibility" } else { "Privacy_ListenEvent" }
+pub const INPUT_MONITORING: &str = "Input Monitoring";
+pub const ACCESSIBILITY: &str = "Accessibility";
+
+/// The permissions that are missing, as System Settings calls them.
+///
+/// Accessibility alone is not enough. With it macOS lets us have a tap, says
+/// nothing, and leaves the keys out: the pointer works and the hotkey is dead.
+pub fn missing_permissions() -> Vec<&'static str> {
+    use CGEventType::*;
+    // A running app can get an old answer to a question, so this also tries it,
+    // first with a tap for no events at all.
+    let control = unsafe { AXIsProcessTrusted() } && try_tap(vec![]).is_some();
+    let listen = if !control {
+        unsafe { CGPreflightListenEventAccess() }
+    } else if TAP.load(Ordering::Acquire).is_null() {
+        let _tap = try_tap(vec![KeyDown, KeyUp]);
+        gets_keys()
+    } else {
+        gets_keys()
+    };
+    [(listen, INPUT_MONITORING), (control, ACCESSIBILITY)].into_iter().filter(|p| !p.0).map(|p| p.1).collect()
 }
 
-/// May we watch and hold back input? A running app can get an old answer to
-/// the question, so this also tries it, with a tap for no events at all.
+/// May we watch and hold back input?
 fn allowed() -> bool {
-    if !unsafe { AXIsProcessTrusted() } {
-        return false;
-    }
-    let tap = CGEventTap::new(
+    missing_permissions().is_empty()
+}
+
+fn try_tap(events: Vec<CGEventType>) -> Option<CGEventTap<'static>> {
+    CGEventTap::new(
         CGEventTapLocation::Session,
         CGEventTapPlacement::TailAppendEventTap,
         CGEventTapOptions::Default,
-        vec![],
+        events,
         |_, _, _| CallbackResult::Keep,
-    );
-    tap.is_ok()
+    )
+    .ok()
+}
+
+/// Does macOS give key presses to a tap of this process?
+fn gets_keys() -> bool {
+    let mut taps = [TapInfo::default(); 64];
+    let mut count = 0;
+    let result = unsafe { CGGetEventTapList(taps.len() as u32, taps.as_mut_ptr(), &mut count) };
+    let ours = |t: &&TapInfo| t.owner as u32 == std::process::id();
+    if result != 0 || !taps.iter().take(count as usize).any(|t| ours(&t)) {
+        return unsafe { CGPreflightListenEventAccess() }; // no list to look at
+    }
+    let key_down = 1 << CGEventType::KeyDown as u64;
+    taps.iter().take(count as usize).filter(ours).any(|t| t.events & key_down != 0)
 }
 
 // ---- the local pointer and keyboard ----
@@ -218,6 +264,19 @@ fn modifier_bit(key: Usage) -> Option<u64> {
         R_CTRL => 0x2000,
         _ => return None,
     })
+}
+
+/// The marks that macOS puts on a key for being the key it is.
+fn marks(key: Usage) -> CGEventFlags {
+    const FN: CGEventFlags = CGEventFlags::CGEventFlagSecondaryFn;
+    const PAD: CGEventFlags = CGEventFlags::CGEventFlagNumericPad;
+    match key {
+        0x4F..=0x52 => FN | PAD,         // arrows
+        0x3A..=0x45 | 0x68..=0x6E => FN, // F1..F19
+        0x49..=0x4E | NUM_LOCK => FN,    // Insert to Page Down, Clear
+        0x54..=0x63 | 0x67 => PAD,       // the rest of the keypad
+        _ => CGEventFlags::empty(),
+    }
 }
 
 static TAP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -497,9 +556,10 @@ impl Injector for Input {
                 e.set_type(CGEventType::FlagsChanged);
                 e.set_flags(flags);
             } else {
-                // Keep the marks macOS adds to arrows and keypad keys.
-                let marks = CGEventFlags::CGEventFlagNumericPad | CGEventFlags::CGEventFlagSecondaryFn;
-                e.set_flags((e.get_flags() & marks) | flags);
+                // Not the flags that the new event comes with. Those are what the
+                // key before it left behind, and an F with the mark of an arrow
+                // is the shortcut for full screen.
+                e.set_flags(marks(key) | flags);
                 e.set_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT, repeat as i64);
             }
         });
@@ -603,10 +663,27 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::thread;
 
-    fn wait_until_idle() {
-        unsafe extern "C" {
-            fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+    /// macOS itself knows the marks. A source with a state of its own has no
+    /// key before this one that could leave something behind.
+    #[test]
+    fn a_key_has_only_its_own_marks() {
+        let source = CGEventSource::new(CGEventSourceStateID::Private).unwrap();
+        let both = CGEventFlags::CGEventFlagNumericPad | CGEventFlags::CGEventFlagSecondaryFn;
+        for key in (0..=u8::MAX).filter(|k| !is_modifier(*k) && *k != CAPS_LOCK) {
+            let Some(code) = to_mac(key) else { continue };
+            let event = CGEvent::new_keyboard_event(source.clone(), code, true).unwrap();
+            assert_eq!(marks(key), event.get_flags() & both, "key {key:#x}");
         }
+        assert_eq!(marks(0x09), CGEventFlags::empty()); // F, as in fn+F for full screen
+        assert_eq!(marks(0x4F), both); // Right
+    }
+
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+    }
+
+    fn wait_until_idle() {
         const ANY_INPUT: u32 = !0;
         let give_up = Instant::now() + Duration::from_secs(45);
         while unsafe { CGEventSourceSecondsSinceLastEventType(1, ANY_INPUT) } < 2.0 {
@@ -623,6 +700,7 @@ mod tests {
     #[ignore = "injects real input; needs Accessibility permission"]
     fn real_event_tap_and_injection() {
         prepare().unwrap();
+        assert_eq!(missing_permissions(), [""; 0], "asking a tap made for this");
         wait_until_idle();
         let hotkey = Hotkey::parse("ctrl+alt+f19").unwrap();
         let router = Arc::new(Mutex::new(Router::new(Box::new(Local::default()), hotkey)));
@@ -632,6 +710,7 @@ mod tests {
         thread::spawn(move || capture(r, || {}).unwrap());
         let settle = || thread::sleep(Duration::from_millis(150));
         settle();
+        assert_eq!(missing_permissions(), [""; 0], "asking the running tap");
 
         // Events without our mark look like a physical keyboard to the tap.
         let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState).unwrap();
@@ -679,6 +758,14 @@ mod tests {
         input.key(0x6C, false, false);
         settle();
         assert!(!rx.try_iter().any(|m| has(&m, 0x6C)), "injected key was captured again");
+
+        // F17 has the fn mark and A has not, so A must clear it. Only its
+        // release, which types nothing.
+        let fn_is_left = || unsafe { CGEventSourceFlagsState(1) } & CGEventFlags::CGEventFlagSecondaryFn.bits() != 0;
+        assert!(fn_is_left(), "F17 came without its mark");
+        input.key(0x04, false, false);
+        settle();
+        assert!(!fn_is_left(), "a key took the mark of the key before it");
 
         hotkey_press();
         assert!(!router.lock().unwrap().is_controlling());

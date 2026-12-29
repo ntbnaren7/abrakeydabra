@@ -1,5 +1,6 @@
 //! The only code that talks to an operating system. Each file provides:
-//! `OS`, `machine_name`, `prepare`, `Local`, `Input` and `capture`.
+//! `OS`, `machine_name`, `prepare`, `missing_permissions`, `Local`, `Input` and
+//! `capture`.
 
 #[cfg(target_os = "macos")]
 mod mac;

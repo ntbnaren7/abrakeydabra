@@ -23,6 +23,7 @@
     looking: ['Looking', () => { link = 'waiting' }],
     problem: ['Can’t connect', () => { link = 'waiting'; hosts.mac.problem = hosts.windows.problem = 'The two computers run different versions. Update both.' }],
     permission: ['Mac permission', () => { hosts.mac.capturing = false; link = 'waiting' }],
+    listen: ['One permission left', () => { hosts.mac.capturing = false; hosts.mac.missing = ['Input Monitoring'] }],
   }
 
   function reset() {
@@ -42,8 +43,8 @@
 
   function ask(os) {
     const number = newNumber()
-    Object.assign(hosts[os], { link: 'confirm', number, error: '' })
-    Object.assign(hosts[other(os)], { link: 'asked', number, error: '' })
+    Object.assign(hosts[os], { link: 'confirm', asking: true, number, error: '' })
+    Object.assign(hosts[other(os)], { link: 'asked', asking: false, number, error: '' })
     open(other(os), true) // a request must not wait unseen
   }
 
