@@ -22,6 +22,7 @@ jobs:
       - run: rustup update stable --no-self-update
       - uses: Swatinem/rust-cache@v2
 
+      # The steps after the first test run even if one fails, to see every problem at once.
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
@@ -29,26 +30,29 @@ jobs:
 
       # These two use the machine's real desktop: hooks, injected input, dialogs.
       - name: Test real keyboard and mouse input
+        if: ${{ !cancelled() }}
         run: cargo test -p abrakeydabra --lib --locked -- --ignored --nocapture
       - name: Test the tray app
+        if: ${{ !cancelled() }}
         run: cargo test -p abrakeydabra --test windows_tray --locked -- --ignored --nocapture
 
       - name: Build
+        if: ${{ !cancelled() }}
         run: cargo build --release --locked
 
       - name: Take a picture of the first launch
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          $env:ABRA_DIR = "$env:RUNNER_TEMP\shot"
           $app = Start-Process target\release\abrakeydabra.exe -PassThru
-          Start-Sleep 4
+          Start-Sleep 8
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $size = [System.Windows.Forms.SystemInformation]::VirtualScreen
           $image = New-Object System.Drawing.Bitmap $size.Width, $size.Height
           [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($size.Location, [System.Drawing.Point]::Empty, $size.Size)
           $image.Save("$PWD\first-launch.png")
           Stop-Process $app
-          Get-Content "$env:ABRA_DIR\abra.log"
+          Get-Content "$env:APPDATA\abrakeydabra\abra.log"
 
       - name: Collect the programs
         if: ${{ !cancelled() }}
@@ -56,12 +60,12 @@ jobs:
         run: |
           New-Item -ItemType Directory out | Out-Null
           Copy-Item target\release\abrakeydabra.exe out\Abrakeydabra.exe
-          Copy-Item target\release\abra.exe out\
       - uses: actions/upload-artifact@v7
         with:
           name: Abrakeydabra-windows
           path: out
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: first-launch-picture
           path: first-launch.png

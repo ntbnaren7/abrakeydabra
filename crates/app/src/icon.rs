@@ -1,80 +1,171 @@
-//! The wand, drawn from formulas instead of image files, so every size is
+//! The logo, drawn from formulas instead of image files, so every size is
 //! sharp and both systems show the same thing.
+//!
+//! A mouse pointer that is also the letter A. The left half is the Mac: soft,
+//! whole and silver. The right half is Windows: crisp, blue and cut like a
+//! window. They meet at the slanted seam that also divides the panel.
+//! `ui/logo.svg` and `ui/preview.js` draw the same shapes.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
-    /// No connection: a faint wand.
+    /// No connection: a faint mark.
     Off,
     /// Connected; input stays here.
     Ready,
-    /// This keyboard and pointer are on the other machine: the wand lights up.
-    Casting,
+    /// This keyboard and pointer are on the other machine: a tile in that
+    /// machine's color.
+    Away,
 }
 
 type Color = [f64; 4];
 const CLEAR: Color = [0.0; 4];
-const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
-const VIOLET: Color = [0.55, 0.36, 0.96, 1.0];
-const INDIGO: Color = [0.31, 0.20, 0.78, 1.0];
+const WHITE: Color = rgb(0xFFFFFF);
+/// The Mac's silver, dark enough to show up on a light taskbar.
+const STEEL: Color = rgb(0x6B7080);
+const BLUE: Color = rgb(0x1C86F5);
 
-/// RGBA pixels for a tray icon. `mono` draws in black for macOS, which recolors
-/// such "template" images to suit a light or dark menu bar.
-pub fn tray(size: u32, look: Look, mono: bool) -> Vec<u8> {
-    let ink = |alpha| if mono { [0.0, 0.0, 0.0, alpha] } else { [VIOLET[0], VIOLET[1], VIOLET[2], alpha] };
-    match look {
-        Look::Off => render(size, |x, y| if wand(x, y, 1.0) { ink(0.4) } else { CLEAR }),
-        Look::Ready => render(size, |x, y| if wand(x, y, 1.0) { ink(1.0) } else { CLEAR }),
-        Look::Casting => render(size, |x, y| badge(x, y, 0.0)),
-    }
+/// From one color to another.
+type Fade = [Color; 2];
+
+const fn rgb(hex: u32) -> Color {
+    [((hex >> 16) & 255) as f64 / 255.0, ((hex >> 8) & 255) as f64 / 255.0, (hex & 255) as f64 / 255.0, 1.0]
+}
+
+/// RGBA pixels for the menu bar or tray. macOS wants plain black, a "template",
+/// which it recolors to suit a light or dark menu bar. Windows does not, so
+/// there the mark uses colors that show up on both.
+pub fn tray(size: u32, look: Look, mac: bool) -> Vec<u8> {
+    let (left, right) = match (look, mac) {
+        (Look::Away, true) => return render(size, |x, y| tile(x, y, BLUE)),
+        (Look::Away, false) => return render(size, |x, y| tile(x, y, STEEL)),
+        (Look::Off, true) => ([0.0, 0.0, 0.0, 0.4], [0.0, 0.0, 0.0, 0.4]),
+        (Look::Ready, true) => ([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]),
+        (Look::Off, false) => (rgb(0x8E8E99), rgb(0x8E8E99)),
+        (Look::Ready, false) => (rgb(0x8E93A3), BLUE),
+    };
+    render(size, |x, y| match half((x - 0.5) * 80.0, (y - 0.5) * 80.0) {
+        Some(0) => left,
+        Some(_) => right,
+        None => CLEAR,
+    })
 }
 
 /// The app's own icon. macOS expects some empty space around it.
 pub fn app(size: u32, margin: f64) -> Vec<u8> {
-    render(size, |x, y| badge(x, y, margin))
+    let inner = 1.0 - 2.0 * margin;
+    render(size, |x, y| {
+        let (x, y) = ((x - margin) / inner, (y - margin) / inner);
+        if in_tile(x, y) { slabs((x - 0.5) * 108.0, (y - 0.5) * 108.0) } else { CLEAR }
+    })
 }
 
-/// A white wand on a rounded violet square.
-fn badge(x: f64, y: f64, margin: f64) -> Color {
-    let (x, y) = ((x - margin) / (1.0 - 2.0 * margin), (y - margin) / (1.0 - 2.0 * margin));
-    let (r, dx, dy) = (0.23, (x - 0.5).abs() - 0.27, (y - 0.5).abs() - 0.27);
-    if dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) > r {
-        return CLEAR;
+/// The two halves of the panel, silver and blue glass, with the mark on them:
+/// black on the Mac's side and white on the other, like the pointers of the two
+/// systems. The tile is 108 wide and high, around (0, 0).
+fn slabs(x: f64, y: f64) -> Color {
+    const NIGHT: Color = rgb(0x0B0C10);
+    const GAP: f64 = 1.5;
+    if let Some(side) = half(x / 1.04, y / 1.04) {
+        return [rgb(0x0D0E12), WHITE][side];
     }
-    if wand(x, y, 0.72) {
-        return WHITE;
+    let across = |x0: f64, y0: f64, w: f64, h: f64| ((x - x0) / w + (y - y0) / h) / 2.0;
+    let edge = x - seam(y);
+    if edge > GAP {
+        // Glass, with one cut that runs on through the mark.
+        return match y {
+            y if y < 0.7 => fade([rgb(0x5FD2FF), rgb(0x1B86F5)], across(0.0, -54.0, 54.0, 55.0)),
+            y if y > 3.3 => fade([rgb(0x2388F4), rgb(0x0747B8)], across(-10.0, 3.0, 64.0, 51.0)),
+            _ => NIGHT,
+        };
     }
-    let t = y.clamp(0.0, 1.0);
-    std::array::from_fn(|i| VIOLET[i] * (1.0 - t) + INDIGO[i] * t)
+    // Silver, with soft corners at the seam and the curves of a landscape.
+    const ROUND: f64 = 13.0;
+    let (dx, dy) = (edge + GAP + ROUND, y.abs() - 54.0 + ROUND);
+    if edge > -GAP || (dx > 0.0 && dy > 0.0 && dx.hypot(dy) > ROUND) {
+        return NIGHT;
+    }
+    let hill = |cx: f64, cy: f64, r: f64| (x - cx).hypot(y - cy) < r;
+    match () {
+        _ if hill(2.0, 92.0, 50.0) => fade([WHITE, rgb(0xC9CDD7)], across(-48.0, 42.0, 100.0, 100.0)),
+        _ if hill(-40.0, 66.0, 54.0) => fade([rgb(0xECEEF2), rgb(0xAEB3C2)], across(-94.0, 12.0, 108.0, 108.0)),
+        _ => fade([rgb(0xE8EAEF), rgb(0xA3A8B8)], across(-54.0, -54.0, 65.0, 108.0)),
+    }
 }
 
-/// Is this point (0..1 in each direction) part of the wand or its sparks?
-fn wand(x: f64, y: f64, scale: f64) -> bool {
-    let (x, y) = ((x - 0.5) / scale + 0.5, (y - 0.5) / scale + 0.5);
-    let ((ax, ay), (bx, by)) = ((0.14, 0.86), (0.60, 0.40));
-    let t = (((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax).powi(2) + (by - ay).powi(2))).clamp(0.0, 1.0);
-    let stick = (x - ax - t * (bx - ax)).hypot(y - ay - t * (by - ay)) < 0.065;
-    let gap = t > 0.70 && t < 0.79; // separates the tip from the handle
-    // A four-pointed star: |x|^p + |y|^p with p below 1 curves inward.
-    let star = |cx: f64, cy: f64, r: f64| ((x - cx).abs() / r).powf(0.6) + ((y - cy).abs() / r).powf(0.6) < 1.0;
-    (stick && !gap) || star(0.77, 0.23, 0.23) || star(0.36, 0.22, 0.15) || star(0.80, 0.66, 0.15)
+/// Where the two halves meet. It leans like the seam of the panel.
+fn seam(y: f64) -> f64 {
+    -0.2126 * y
 }
 
-/// Average 25 points per pixel, which gives smooth edges.
+/// The white mark on a tile of one color.
+fn tile(x: f64, y: f64, back: Color) -> Color {
+    const SCALE: f64 = 0.86;
+    match half((x - 0.5) * 100.0 / SCALE, (y - 0.5) * 100.0 / SCALE) {
+        _ if !in_tile(x, y) => CLEAR,
+        Some(_) => WHITE,
+        None => back,
+    }
+}
+
+/// A rounded square that fills 0 to 1.
+fn in_tile(x: f64, y: f64) -> bool {
+    const ROUND: f64 = 0.23;
+    let (dx, dy) = ((x - 0.5).abs() - 0.5 + ROUND, (y - 0.5).abs() - 0.5 + ROUND);
+    dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) <= ROUND
+}
+
+fn fade([from, to]: Fade, t: f64) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    std::array::from_fn(|i| from[i] * (1.0 - t) + to[i] * t)
+}
+
+/// Which half of the mark is at this point, if any? The mark is about 74 high
+/// and wide, around (0, 0).
+fn half(x: f64, y: f64) -> Option<usize> {
+    if x < seam(y) {
+        // The Mac half: a triangle with a generous rounding that shrinks
+        // towards the tip.
+        const CORNERS: [(f64, f64, f64); 4] =
+            [(1.6, -34.6, 2.6), (-27.0, 28.9, 7.6), (-5.6, -2.5, 3.0), (1.6, -34.6, 2.6)];
+        let round = CORNERS.windows(2).any(|c| {
+            let ((ax, ay, ar), (bx, by, br)) = (c[0], c[1]);
+            let t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax).powi(2) + (by - ay).powi(2));
+            let t = t.clamp(0.0, 1.0);
+            (x - ax - t * (bx - ax)).hypot(y - ay - t * (by - ay)) < ar + t * (br - ar)
+        });
+        return (round || inside(x, y, &CORNERS.map(|(x, y, _)| (x, y)))).then_some(0);
+    }
+    // The Windows half: two panes.
+    let upper = [(11.16, -36.5), (13.8, -36.5), (22.0, 0.7), (3.25, 0.7), (11.16, -36.5)];
+    let lower = [(3.2, 3.3), (23.0, 3.3), (36.0, 36.5), (22.0, 36.5), (3.2, 3.3)];
+    (inside(x, y, &upper) || inside(x, y, &lower)).then_some(1)
+}
+
+/// Count the edges to the right of the point: an odd number means inside.
+fn inside(x: f64, y: f64, corners: &[(f64, f64)]) -> bool {
+    let crossed = |c: &&[(f64, f64)]| {
+        let ((ax, ay), (bx, by)) = (c[0], c[1]);
+        (ay > y) != (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax)
+    };
+    corners.windows(2).filter(crossed).count() % 2 == 1
+}
+
+/// Average many points per pixel, which gives smooth edges.
 fn render(size: u32, color: impl Fn(f64, f64) -> Color) -> Vec<u8> {
-    const N: u32 = 5;
+    let n = if size > 256 { 3 } else { 6 };
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for py in 0..size {
         for px in 0..size {
             let mut sum = [0.0; 4];
-            for i in 0..N * N {
-                let at = |p: u32, s: u32| (p as f64 + (s as f64 + 0.5) / N as f64) / size as f64;
-                let c = color(at(px, i % N), at(py, i / N));
+            for i in 0..n * n {
+                let at = |p: u32, s: u32| (p as f64 + (s as f64 + 0.5) / n as f64) / size as f64;
+                let c = color(at(px, i % n), at(py, i / n));
                 // Weight color by opacity, or edges pick up a dark rim.
                 (0..3).for_each(|k| sum[k] += c[k] * c[3]);
                 sum[3] += c[3];
             }
             let rgb = |k: usize| if sum[3] > 0.0 { sum[k] / sum[3] } else { 0.0 };
-            out.extend([rgb(0), rgb(1), rgb(2), sum[3] / (N * N) as f64].map(|v| (v * 255.0).round() as u8));
+            out.extend([rgb(0), rgb(1), rgb(2), sum[3] / (n * n) as f64].map(|v| (v * 255.0).round() as u8));
         }
     }
     out
@@ -86,11 +177,21 @@ mod tests {
 
     #[test]
     fn looks_differ_and_have_the_right_size() {
-        let of = |look| tray(32, look, true);
-        assert_eq!(of(Look::Off).len(), 32 * 32 * 4);
-        assert_ne!(of(Look::Off), of(Look::Ready));
-        assert_ne!(of(Look::Ready), of(Look::Casting));
+        for mac in [true, false] {
+            let of = |look| tray(32, look, mac);
+            assert_eq!(of(Look::Off).len(), 32 * 32 * 4);
+            assert_ne!(of(Look::Off), of(Look::Ready));
+            assert_ne!(of(Look::Ready), of(Look::Away));
+        }
         // Template images must be black only.
-        assert!(of(Look::Ready).chunks(4).all(|p| p[..3] == [0, 0, 0]));
+        assert!(tray(32, Look::Ready, true).chunks(4).all(|p| p[..3] == [0, 0, 0]));
+    }
+
+    #[test]
+    fn the_mark_has_a_whole_half_and_a_cut_half() {
+        assert_eq!((half(-3.0, -20.0), half(12.0, -20.0)), (Some(0), Some(1)));
+        assert_eq!((half(-28.0, 30.0), half(28.0, 30.0)), (Some(0), Some(1))); // feet
+        assert_eq!((half(-10.0, 2.0), half(10.0, 2.0)), (Some(0), None)); // the cut
+        assert_eq!((half(0.0, 0.0), half(0.0, 25.0)), (None, None)); // between them
     }
 }

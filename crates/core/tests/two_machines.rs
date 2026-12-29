@@ -82,8 +82,9 @@ fn machine(os: Os, role: Role, stream: TcpStream, me: Identity, peer: [u8; 32]) 
     let r = router.clone();
     thread::spawn(move || {
         tune(&stream).unwrap();
-        let (reader, writer) = connect(stream, role, &me, &peer).unwrap();
-        let _ = session::run(reader, writer, os, "test", &r, &tx, |_| {});
+        let (mut reader, mut writer) = connect(stream, role, &me, &peer).unwrap();
+        let (os, _) = session::greet(&mut reader, &mut writer, os, "test").unwrap();
+        let _ = session::run(reader, writer, os, &r, &tx, || {});
     });
     Machine { router, log }
 }

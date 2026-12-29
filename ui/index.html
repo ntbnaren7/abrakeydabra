@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abrakeydabra preview</title>
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="inter.css">
+<link rel="stylesheet" href="panel.css">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<div id="bar">
+  <h1>Abrakeydabra preview</h1>
+  <nav id="situations" aria-label="Situation"></nav>
+  <div class="pick" id="screens" role="group" aria-label="Screens">
+    <button type="button" data-v="both">Both</button><button type="button" data-v="mac">Mac</button><button type="button" data-v="windows">Windows</button>
+  </div>
+  <div class="pick" id="themes" role="group" aria-label="Theme">
+    <button type="button" data-v="light">Light</button><button type="button" data-v="dark">Dark</button>
+  </div>
+</div>
+<main>
+  <section class="desk" id="mac" aria-label="Mac">
+    <svg class="wall" viewBox="0 0 700 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="700" height="700" class="w1"/><circle cx="190" cy="250" r="92" class="w5"/>
+      <path class="w2" d="M0 360C130 290 240 400 380 350S600 240 700 300V700H0z"/>
+      <path class="w3" d="M0 470C160 400 250 540 420 470S620 390 700 430V700H0z"/>
+      <path class="w4" d="M0 610C180 520 330 640 470 590S640 540 700 560V700H0z"/></svg>
+    <div class="menubar"><span class="menus"><b>Notes</b><span>File</span><span>Edit</span><span>View</span><span>Window</span></span>
+      <button type="button" class="icon" aria-label="Abrakeydabra"></button><svg class="sys" viewBox="0 0 44 14"><path d="M8 13 5.500 10a3.600 3.600 0 0 1 5 0zM2.800 7.200a7.500 7.500 0 0 1 10.400 0l-1.400 1.500a5.500 5.500 0 0 0-7.600 0zM0 4.200a11.500 11.500 0 0 1 16 0L14.600 5.700a9.500 9.500 0 0 0-13.200 0z"/><rect x="22.500" y="2.500" width="18" height="9" rx="2.800" fill="none" stroke="currentColor"/><rect x="24" y="4" width="12" height="6" rx="1.500"/><path d="M42 5.500v3a1.600 1.600 0 0 0 0-3z"/></svg><time></time></div>
+    <div class="note slab" role="status"></div>
+    <div class="holder"></div>
+  </section>
+  <section class="desk" id="windows" aria-label="Windows PC">
+    <svg class="wall" viewBox="0 0 700 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="700" height="700" class="w1"/>
+      <path class="w2" d="M-20 520C60 180 300 60 420 220S330 560 720 330V720H-20z"/>
+      <path class="w3" d="M-20 640C90 330 260 210 350 340S360 640 720 470V720H-20z"/>
+      <path class="w4" d="M-20 720C110 480 230 390 300 480S430 700 720 600V720z"/></svg>
+    <div class="holder"></div>
+    <div class="note slab" role="status"></div>
+    <div class="taskbar"><span class="apps"><i></i><i></i><i></i><i></i></span>
+      <button type="button" class="icon" aria-label="Abrakeydabra"></button><svg class="sys" viewBox="0 0 44 14"><path d="M8 13 5.500 10a3.600 3.600 0 0 1 5 0zM2.800 7.200a7.500 7.500 0 0 1 10.400 0l-1.400 1.500a5.500 5.500 0 0 0-7.600 0zM0 4.200a11.500 11.500 0 0 1 16 0L14.600 5.700a9.500 9.500 0 0 0-13.200 0z"/><path d="M23 5h3l4-3.500v11L26 9h-3zM33 4a4 4 0 0 1 0 6M35.500 1.500a7.500 7.500 0 0 1 0 11" fill-opacity="1"/></svg><time></time></div>
+  </section>
+</main>
+<script src="icons.js"></script>
+<script src="panel.js"></script>
+<script src="preview.js"></script>
+</body>
+</html>

@@ -45,6 +45,24 @@ pub enum Message {
     Pong(u64),
 }
 
+/// What is said while two machines get to know each other, once both have
+/// worked out the same number.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PairMessage {
+    Hello {
+        version: u16,
+        os: Os,
+        name: String,
+        /// The person here clicked "Connect".
+        asking: bool,
+    },
+    /// The person here has compared the numbers and agrees. Sent by both.
+    Allow,
+    Refuse,
+    /// Not taking requests right now.
+    Busy,
+}
+
 /// Merge neighbouring movements. If the network stalls for a moment, a hundred
 /// small moves queue up; the other side only needs their sum. Only *adjacent*
 /// ones merge, so a click never slides to the wrong side of a move.

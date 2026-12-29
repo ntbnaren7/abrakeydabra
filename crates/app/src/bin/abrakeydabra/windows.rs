@@ -1,21 +1,91 @@
-//! Windows dialogs, start-up entry and opening files.
+//! The window on Windows, dialogs, start-up entry and opening files.
 
 use anyhow::{Result, bail};
 use std::path::Path;
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
+use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event_loop::EventLoop;
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
+use tao::window::{Window, WindowBuilder};
 use tray_icon::{Icon, TrayIcon};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::w;
+use wry::{WebViewBuilder, WebViewBuilderExtWindows};
+
+/// These would let whoever starts the app open the web view to remote control,
+/// or swap in a different one.
+pub fn before_anything() {
+    for name in ["ADDITIONAL_BROWSER_ARGUMENTS", "BROWSER_EXECUTABLE_FOLDER", "USER_DATA_FOLDER"] {
+        // Safe because no other thread exists yet.
+        unsafe { std::env::remove_var(format!("WEBVIEW2_{name}")) };
+    }
+}
 
 pub fn setup<T>(_: &mut EventLoop<T>) {}
 
 pub fn set_icon(tray: &TrayIcon, image: Icon, _template: bool) {
     let _ = tray.set_icon(Some(image));
 }
+
+pub fn style(window: WindowBuilder) -> WindowBuilder {
+    window.with_skip_taskbar(true).with_undecorated_shadow(true).with_drag_and_drop(false)
+}
+
+pub fn style_web(web: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    web.with_browser_accelerator_keys(false) // no F5, no Ctrl+P
+}
+
+fn native(window: &Window) -> HWND {
+    window.hwnd() as HWND
+}
+
+/// Rounded corners, where Windows has them (11 and later).
+pub fn finish(window: &Window) {
+    let round = DWMWCP_ROUND;
+    unsafe {
+        DwmSetWindowAttribute(
+            native(window),
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const round).cast(),
+            size_of_val(&round) as u32,
+        )
+    };
+}
+
+/// Without `focus` the window appears, but typing still goes where it went.
+/// `tao` cannot show a window that way, so all showing and hiding is done here.
+pub fn show(window: &Window, focus: bool) {
+    unsafe {
+        if focus {
+            ShowWindow(native(window), SW_SHOW);
+            SetForegroundWindow(native(window));
+        } else {
+            ShowWindow(native(window), SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+pub fn hide(window: &Window) {
+    unsafe { ShowWindow(native(window), SW_HIDE) };
+}
+
+/// In real pixels. Always at once: the page would not keep up with a window
+/// that changes a little at a time.
+pub fn place(window: &Window, (x, y, w, h): (f64, f64, f64, f64), _gently: bool) {
+    window.set_inner_size(PhysicalSize::new(w, h));
+    window.set_outer_position(PhysicalPosition::new(x, y));
+}
+
+pub fn in_front(window: &Window) -> bool {
+    unsafe { GetForegroundWindow() == native(window) }
+}
+
+/// Windows can only do this to see-through windows, which a web view does not
+/// like to be in. The note is small and gone in a moment.
+pub fn click_through(_: &Window, _: bool) {}
 
 /// Windows text is UTF-16 with a zero at the end.
 fn wide(text: &str) -> Vec<u16> {
@@ -25,110 +95,6 @@ fn wide(text: &str) -> Vec<u16> {
 pub fn message(title: &str, text: &str) {
     let (title, text) = (wide(title), wide(text));
     unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_SETFOREGROUND | MB_TOPMOST) };
-}
-
-const ADDRESS: i32 = 101;
-const CODE: i32 = 102;
-
-/// Windows has no ready-made "type something" dialog. This builds one from a
-/// `DLGTEMPLATE`, the binary layout that dialogs in an .exe normally have.
-pub fn ask_code() -> Option<(String, String)> {
-    const BUTTON: u16 = 0x80;
-    const EDIT: u16 = 0x81;
-    const LABEL: u16 = 0x82;
-    let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | (DS_MODALFRAME | DS_CENTER | DS_SETFONT | DS_SETFOREGROUND) as u32;
-    let field = WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32;
-    let button = WS_TABSTOP | BS_PUSHBUTTON as u32;
-    // Sizes are in "dialog units", which grow with the font.
-    let mut t = Template::new(style, 7, (230, 122), "Pair with a Mac");
-    t.item(
-        LABEL,
-        0,
-        (10, 8, 210, 18),
-        -1,
-        "On the Mac, click the Abrakeydabra icon and choose \"Pair with a Windows PC\". Then enter what it shows.",
-    );
-    t.item(LABEL, 0, (10, 32, 210, 9), -1, "Address (ends in .local):");
-    t.item(EDIT, field, (10, 42, 210, 13), ADDRESS, "");
-    t.item(LABEL, 0, (10, 62, 210, 9), -1, "Code:");
-    t.item(EDIT, field | ES_UPPERCASE as u32, (10, 72, 210, 13), CODE, "");
-    t.item(BUTTON, button | BS_DEFPUSHBUTTON as u32, (116, 100, 50, 14), IDOK, "Pair");
-    t.item(BUTTON, button, (170, 100, 50, 14), IDCANCEL, "Cancel");
-
-    // The layout must start on a 4-byte boundary, which Vec<u32> guarantees.
-    let aligned: Vec<u32> = t.0.chunks(2).map(|c| c[0] as u32 | (*c.get(1).unwrap_or(&0) as u32) << 16).collect();
-    let mut answer: Option<(String, String)> = None;
-    unsafe {
-        DialogBoxIndirectParamW(
-            GetModuleHandleW(null()),
-            aligned.as_ptr().cast(),
-            null_mut(),
-            Some(on_dialog),
-            (&raw mut answer) as LPARAM,
-        );
-    }
-    answer.filter(|(address, code)| !address.is_empty() && !code.is_empty())
-}
-
-unsafe extern "system" fn on_dialog(dialog: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
-    unsafe {
-        match msg {
-            WM_INITDIALOG => {
-                SetWindowLongPtrW(dialog, GWLP_USERDATA, lparam); // where to leave the answer
-                1 // let Windows focus the first field
-            }
-            WM_COMMAND => {
-                let pressed = (wparam & 0xFFFF) as i32;
-                if pressed == IDOK {
-                    let answer = GetWindowLongPtrW(dialog, GWLP_USERDATA) as *mut Option<(String, String)>;
-                    *answer = Some((field_text(dialog, ADDRESS), field_text(dialog, CODE)));
-                }
-                if pressed == IDOK || pressed == IDCANCEL {
-                    EndDialog(dialog, 0);
-                }
-                1
-            }
-            _ => 0,
-        }
-    }
-}
-
-fn field_text(dialog: HWND, id: i32) -> String {
-    let mut buf = [0u16; 256];
-    let n = unsafe { GetDlgItemTextW(dialog, id, buf.as_mut_ptr(), buf.len() as i32) };
-    String::from_utf16_lossy(&buf[..n as usize]).trim().to_owned()
-}
-
-/// Builds a dialog layout as 16-bit words.
-struct Template(Vec<u16>);
-
-impl Template {
-    fn new(style: u32, items: u16, (width, height): (u16, u16), title: &str) -> Self {
-        let mut t = Template(Vec::new());
-        t.long(style);
-        t.long(0); // extended style
-        t.0.extend([items, 0, 0, width, height]);
-        t.0.extend([0, 0]); // no menu, standard window class
-        t.0.extend(wide(title));
-        t.0.push(9); // font size, present because of DS_SETFONT
-        t.0.extend(wide("Segoe UI"));
-        t
-    }
-
-    fn item(&mut self, class: u16, style: u32, (x, y, w, h): (u16, u16, u16, u16), id: i32, text: &str) {
-        if !self.0.len().is_multiple_of(2) {
-            self.0.push(0); // every item starts on a 4-byte boundary
-        }
-        self.long(style | WS_CHILD | WS_VISIBLE);
-        self.long(0);
-        self.0.extend([x, y, w, h, id as u16, 0xFFFF, class]);
-        self.0.extend(wide(text));
-        self.0.push(0); // no extra data
-    }
-
-    fn long(&mut self, v: u32) {
-        self.0.extend([v as u16, (v >> 16) as u16]);
-    }
 }
 
 /// Programs listed here start when this user signs in. No admin rights needed.
