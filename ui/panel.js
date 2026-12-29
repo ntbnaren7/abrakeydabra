@@ -75,7 +75,7 @@ function mountPanel(root, send) {
       <h3 data-id="group"></h3>
       <div class="group">${speed('pointer', 'Pointer Speed')}${speed('scroll', 'Scroll Speed')}${toggle('swap')}</div>
       <div class="group">${toggle('login')}${row('other', 'Connect Another Computer', 'next')}${row('forget')}</div>
-      <div class="group">${row('file', 'Settings File', 'open')}${row('log', 'Log', 'open')}${row('quit', 'Quit Abrakeydabra')}</div>
+      <div class="group">${row('file', 'Settings File', 'open')}${row('log', 'Log', 'open')}${row('privacy', 'Privacy', 'open')}${row('quit', 'Quit Abrakeydabra')}</div>
     </div>`
 
   const el = {}
@@ -283,6 +283,7 @@ function mountPanel(root, send) {
   el.quit.onclick = () => send('quit')
   el.file.onclick = () => send('settings-file')
   el.log.onclick = () => send('log')
+  el.privacy.onclick = () => send('privacy')
   for (const name of ['swap', 'login']) el[name].onchange = e => send('set', { [name]: e.target.checked })
   for (const name of ['pointer', 'scroll']) el[name].oninput = e => send('set', { [name]: SPEEDS[e.target.value][1] })
 

@@ -88,6 +88,7 @@
     if (action === 'forget') { hands = null; link = 'nearby'; see() }
     if (action === 'quit' || action === 'close') open(os, false)
     if (action === 'settings-file' || action === 'log') say(os, os, action === 'log' ? 'The app would open abra.log now' : 'The app would open config.toml now')
+    if (action === 'privacy') say(os, os, 'The app would open PRIVACY.md in the browser now')
     render()
   }
 
