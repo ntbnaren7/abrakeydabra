@@ -79,12 +79,14 @@ fn machine(os: Os, role: Role, stream: TcpStream, me: Identity, peer: [u8; 32]) 
     let applier = Applier::new(FakeOs(log.clone()));
     thread::spawn(move || run_injector(applier, os, rx));
     tx.send(Command::Feel(Feel { swap_ctrl_cmd: true, pointer_speed: 1.0, scroll_speed: 1.0 })).unwrap();
-    let r = router.clone();
+    let (r, told) = (router.clone(), log.clone());
     thread::spawn(move || {
         tune(&stream).unwrap();
         let (mut reader, mut writer) = connect(stream, role, &me, &peer).unwrap();
         let (os, _) = session::greet(&mut reader, &mut writer, os, "test").unwrap();
-        let _ = session::run(reader, writer, os, &r, &tx, || {});
+        if session::run(reader, writer, os, &r, &tx, || {}).is_ok() {
+            told.lock().unwrap().push("removed".into());
+        }
     });
     Machine { router, log }
 }
@@ -115,6 +117,16 @@ fn pair_up() -> (Machine, Machine, TcpStream) {
     mac.log.lock().unwrap().clear();
     win.log.lock().unwrap().clear();
     (mac, win, cable)
+}
+
+#[test]
+fn the_other_side_hears_that_it_was_removed() {
+    let (mac, win, _cable) = pair_up();
+    win.hotkey(); // also while it is in control
+    win.wait_for(&["park"]);
+    assert!(mac.router.lock().unwrap().forget());
+    win.wait_for(&["unpark", "removed"]);
+    assert!(!mac.log.lock().unwrap().contains(&"removed".into()));
 }
 
 #[test]

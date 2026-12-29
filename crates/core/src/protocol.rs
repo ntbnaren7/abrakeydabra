@@ -43,6 +43,9 @@ pub enum Message {
     /// Carries the sender's clock, which comes back in `Pong` to time the trip.
     Ping(u64),
     Pong(u64),
+    /// "The person here removed you." The receiver removes the sender too, or it
+    /// would keep calling a computer that no longer answers.
+    Forget,
 }
 
 /// What is said while two machines get to know each other, once both have

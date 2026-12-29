@@ -121,6 +121,7 @@ impl Shared {
             return self.pair_out(cancel, found.at.ip().to_string(), true);
         }
         *self.ring.lock().unwrap() = Some(found.at);
+        self.wake_finder();
         let shared = self.clone();
         thread::spawn(move || {
             thread::sleep(PICK_UP);
@@ -305,6 +306,7 @@ impl Shared {
         }
         log::info!("paired with {name}");
         self.end_session(); // it was with the previous one
+        self.redial.ring();
         Ok(())
     }
 }

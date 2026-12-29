@@ -76,6 +76,12 @@ fn a_click_on_allow_connects() {
     std::thread::sleep(Duration::from_secs(2));
     assert!(panel().is_some(), "the panel closed by itself:\n{}", read(&pc, "abra.log"));
 
+    // A click anywhere else closes it. A while later the page is unloaded, and
+    // the request below has to bring it back.
+    click(200, 200);
+    wait_for("the panel to close", || panel().is_none().then_some(()));
+    std::thread::sleep(Duration::from_secs(23));
+
     // The "Mac": the terminal version, asking to connect.
     let mut other = start(env!("CARGO_BIN_EXE_abra"), &mac, "listen", &["pair"]);
     let mut out = other.0.stdout.take().unwrap();
@@ -88,7 +94,7 @@ fn a_click_on_allow_connects() {
     }
     writeln!(other.0.stdin.as_mut().unwrap(), "1").unwrap();
     wait_for("the request", || read(&pc, "abra.log").contains("pairing with").then_some(()));
-    std::thread::sleep(Duration::from_millis(300));
+    wait_for("the panel to open for the request", panel);
     writeln!(other.0.stdin.as_mut().unwrap(), "y").unwrap(); // the numbers match
     std::thread::sleep(Duration::from_millis(1500)); // "Allow" ignores clicks at first
 

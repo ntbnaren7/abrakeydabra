@@ -87,6 +87,13 @@ impl Router {
         }
     }
 
+    /// Tell the peer that it is no longer known here. False if it is not connected.
+    pub fn forget(&mut self) -> bool {
+        self.stop_controlling();
+        self.send(Message::Forget);
+        self.link.is_some()
+    }
+
     pub fn is_controlling(&self) -> bool {
         self.controlling
     }

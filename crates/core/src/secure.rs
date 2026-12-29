@@ -215,12 +215,21 @@ fn read_frame(stream: &mut TcpStream) -> Result<Vec<u8>> {
     Ok(body)
 }
 
+/// Told apart from other errors, because during a handshake it is how a computer
+/// that does not know us says no.
+#[derive(Debug)]
+pub struct HungUp;
+impl std::error::Error for HungUp {}
+impl std::fmt::Display for HungUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the other machine closed the connection")
+    }
+}
+
 fn explain(e: std::io::Error) -> anyhow::Error {
     use std::io::ErrorKind::*;
     match e.kind() {
-        UnexpectedEof | ConnectionReset | ConnectionAborted => {
-            anyhow::anyhow!("the other machine closed the connection")
-        }
+        UnexpectedEof | ConnectionReset | ConnectionAborted => HungUp.into(),
         WouldBlock | TimedOut => anyhow::anyhow!("the other machine stopped responding"),
         _ => e.into(),
     }

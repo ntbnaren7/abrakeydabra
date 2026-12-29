@@ -1,7 +1,7 @@
 //! The terminal front end.
 
 use abrakeydabra::config;
-use abrakeydabra::engine::{Engine, Link, Status};
+use abrakeydabra::engine::{Engine, Link, OnlyCopy, Status};
 use abrakeydabra::platform;
 use abrakeydabra::vault::{self, Owner};
 use anyhow::{Result, bail};
@@ -43,7 +43,7 @@ fn run() -> Result<()> {
         bail!("not paired yet; run `abra pair` on both machines first");
     }
     platform::prepare()?;
-    let _engine = Engine::start(Owner::Terminal, true, Arc::new(|| {}))?;
+    let _engine = Engine::start(OnlyCopy::new()?, Owner::Terminal, true, Arc::new(|| {}))?;
     loop {
         std::thread::park();
     }
@@ -58,6 +58,7 @@ fn pair(address: Option<&str>) -> Result<()> {
     let (events, inbox) = channel();
     let e = events.clone();
     let engine = Engine::start(
+        OnlyCopy::new()?,
         Owner::Terminal,
         false,
         Arc::new(move || {

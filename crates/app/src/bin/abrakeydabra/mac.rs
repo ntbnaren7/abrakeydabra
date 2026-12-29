@@ -1,11 +1,14 @@
 //! The window on macOS, dialogs, login item and opening files.
 
+use abrakeydabra::icon;
 use anyhow::{Result, bail};
 use block2::RcBlock;
-use objc2::{MainThreadMarker, Message};
+use objc2::rc::Retained;
+use objc2::{AnyThread, MainThreadMarker, Message};
 use objc2_app_kit::{
-    NSAlert, NSAnimatablePropertyContainer, NSAnimationContext, NSApplication, NSScreen, NSWindow,
-    NSWindowCollectionBehavior, NSWorkspace,
+    NSAlert, NSAnimatablePropertyContainer, NSAnimationContext, NSApplication, NSBackingStoreType, NSBitmapImageRep,
+    NSColor, NSDeviceRGBColorSpace, NSEvent, NSFont, NSFontWeightSemibold, NSImage, NSImageView, NSScreen,
+    NSStatusWindowLevel, NSTextField, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut};
@@ -13,6 +16,7 @@ use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use std::cell::Cell;
 use std::path::Path;
 use std::process::Command;
+use std::thread::LocalKey;
 use tao::event_loop::EventLoop;
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS, WindowExtMacOS};
 use tao::window::{Window, WindowBuilder};
@@ -51,13 +55,15 @@ pub fn finish(window: &Window) {
     if let Err(e) = apply_vibrancy(window, material, Some(state), Some(14.0)) {
         log::warn!("no blur: {e}");
     }
-    // Open over whatever is in front, full screen apps included.
-    native(window).setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary
-            | NSWindowCollectionBehavior::Transient
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
+    native(window).setCollectionBehavior(everywhere());
+}
+
+/// Open over whatever is in front, full screen apps included.
+fn everywhere() -> NSWindowCollectionBehavior {
+    NSWindowCollectionBehavior::CanJoinAllSpaces
+        | NSWindowCollectionBehavior::FullScreenAuxiliary
+        | NSWindowCollectionBehavior::Transient
+        | NSWindowCollectionBehavior::IgnoresCycle
 }
 
 /// Seconds. `RESIZE` is also how long the page takes, see `--size` in panel.css.
@@ -68,11 +74,12 @@ thread_local! {
     /// Goes up with each showing and hiding, so that a fade that was overtaken
     /// by the next one does not still hide the window at its end.
     static TURN: Cell<u64> = const { Cell::new(0) };
+    static NOTE_TURN: Cell<u64> = const { Cell::new(0) };
 }
 
-fn next_turn() -> u64 {
-    TURN.set(TURN.get() + 1);
-    TURN.get()
+fn next_turn(of: &'static LocalKey<Cell<u64>>) -> u64 {
+    of.set(of.get() + 1);
+    of.get()
 }
 
 /// Lets the system move what `change` sets through `window.animator()`.
@@ -89,10 +96,13 @@ fn animate(seconds: f64, change: impl Fn() + 'static, then: impl Fn() + 'static)
 }
 
 /// `y` counts down from the top of the main screen. macOS counts up from its bottom.
-pub fn place(window: &Window, (x, y, w, h): (f64, f64, f64, f64), gently: bool) {
-    let Some(main) = MainThreadMarker::new() else { return };
-    let Some(screen) = NSScreen::screens(main).firstObject() else { return };
-    let frame = NSRect::new(NSPoint::new(x, screen.frame().size.height - y - h), NSSize::new(w, h));
+fn frame(main: MainThreadMarker, (x, y, w, h): (f64, f64, f64, f64)) -> Option<NSRect> {
+    let screen = NSScreen::screens(main).firstObject()?;
+    Some(NSRect::new(NSPoint::new(x, screen.frame().size.height - y - h), NSSize::new(w, h)))
+}
+
+pub fn place(window: &Window, at: (f64, f64, f64, f64), gently: bool) {
+    let Some(frame) = MainThreadMarker::new().and_then(|main| frame(main, at)) else { return };
     let window = native(window).retain();
     let done = window.clone();
     if !gently {
@@ -112,10 +122,11 @@ pub fn show(window: &Window, focus: bool) {
     let app = NSApplication::sharedApplication(main);
     app.unhideWithoutActivation();
     let window = native(window).retain();
-    next_turn();
+    next_turn(&TURN);
     if !window.isVisible() {
         window.setAlphaValue(0.0);
     }
+    window.setIgnoresMouseEvents(false);
     if focus {
         #[allow(deprecated)] // the replacement needs macOS 14
         app.activateIgnoringOtherApps(true);
@@ -128,7 +139,7 @@ pub fn show(window: &Window, focus: bool) {
 
 pub fn hide(window: &Window) {
     let Some(main) = MainThreadMarker::new() else { return };
-    let (window, turn) = (native(window).retain(), next_turn());
+    let (window, turn) = (native(window).retain(), next_turn(&TURN));
     window.setIgnoresMouseEvents(true); // it is as good as gone
     let fading = window.clone();
     animate(
@@ -151,8 +162,113 @@ pub fn in_front(window: &Window) -> bool {
     native(window).isKeyWindow()
 }
 
-pub fn click_through(window: &Window, on: bool) {
-    native(window).setIgnoresMouseEvents(on);
+/// Was there a click just now, outside this window?
+pub fn clicked_elsewhere(window: &Window) -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+    }
+    const SESSION: i32 = 0;
+    const LEFT_DOWN: u32 = 1;
+    let (at, frame) = (NSEvent::mouseLocation(), native(window).frame());
+    let (x, y) = (at.x - frame.origin.x, at.y - frame.origin.y);
+    let inside = x >= 0.0 && y >= 0.0 && x < frame.size.width && y < frame.size.height;
+    !inside && unsafe { CGEventSourceSecondsSinceLastEventType(SESSION, LEFT_DOWN) } < 0.2
+}
+
+/// The small window that says who is in control.
+pub struct Note(Option<Parts>);
+
+struct Parts {
+    window: Retained<NSWindow>,
+    picture: Retained<NSImageView>,
+    words: Retained<NSTextField>,
+}
+
+impl Note {
+    pub fn new() -> Self {
+        Note(MainThreadMarker::new().map(|main| {
+            let window = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    main.alloc(),
+                    NSRect::ZERO,
+                    NSWindowStyleMask::Borderless,
+                    NSBackingStoreType::Buffered,
+                    true,
+                )
+            };
+            unsafe { window.setReleasedWhenClosed(false) }; // it is ours
+            window.setOpaque(false);
+            window.setBackgroundColor(Some(&NSColor::clearColor()));
+            window.setHasShadow(true);
+            window.setIgnoresMouseEvents(true); // never in the way
+            window.setLevel(NSStatusWindowLevel);
+            window.setCollectionBehavior(everywhere());
+            window.setAlphaValue(0.0);
+            let picture = NSImageView::new(main);
+            let words = NSTextField::labelWithString(&NSString::new(), main);
+            words.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
+            picture.addSubview(&words);
+            window.setContentView(Some(&picture));
+            Parts { window, picture, words }
+        }))
+    }
+
+    /// `place` turns a size into a corner of the screen and its scale.
+    pub fn show(&self, mac: bool, words: &str, place: impl FnOnce((f64, f64)) -> Option<((f64, f64), f64)>) {
+        let (Some(parts), Some(main)) = (&self.0, MainThreadMarker::new()) else { return };
+        parts.words.setStringValue(&NSString::from_str(words));
+        let color =
+            if mac { NSColor::colorWithSRGBRed_green_blue_alpha(0.08, 0.09, 0.11, 1.0) } else { NSColor::whiteColor() };
+        parts.words.setTextColor(Some(&color));
+        let text = parts.words.fittingSize();
+        let (before, after, height) = icon::NOTE;
+        let width = (before + text.width.min(420.0) + after).ceil();
+        let Some(((x, y), scale)) = place((width, height)) else { return };
+        let Some(frame) = frame(main, (x, y, width, height)) else { return };
+
+        parts.words.setFrame(NSRect::new(NSPoint::new(before, ((height - text.height) / 2.0).round()), text));
+        parts.picture.setImage(picture(&icon::note(width, scale, 14.0, mac), (width, height), scale).as_deref());
+        let window = parts.window.clone();
+        next_turn(&NOTE_TURN);
+        window.setFrame_display(frame, true);
+        window.orderFrontRegardless();
+        window.invalidateShadow(); // it follows the shape
+        animate(FADE, move || window.animator().setAlphaValue(1.0), || {});
+    }
+
+    pub fn hide(&self) {
+        let Some(parts) = &self.0 else { return };
+        let (window, turn) = (parts.window.clone(), next_turn(&NOTE_TURN));
+        let fading = window.clone();
+        animate(
+            FADE,
+            move || fading.animator().setAlphaValue(0.0),
+            move || {
+                if NOTE_TURN.get() == turn {
+                    window.orderOut(None);
+                }
+            },
+        );
+    }
+}
+
+fn picture(rgba: &[u8], (width, height): (f64, f64), scale: f64) -> Option<Retained<NSImage>> {
+    let (w, h) = ((width * scale).round() as isize, (height * scale).round() as isize);
+    let bitmap = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(), std::ptr::null_mut(), w, h, 8, 4, true, false, NSDeviceRGBColorSpace, w * 4, 32,
+        )
+    }?;
+    // It expects colors that are already multiplied by the opacity.
+    let ready: Vec<u8> = rgba
+        .chunks(4)
+        .flat_map(|p| [0, 1, 2, 3].map(|i| if i == 3 { p[3] } else { (p[i] as u16 * p[3] as u16 / 255) as u8 }))
+        .collect();
+    unsafe { std::ptr::copy_nonoverlapping(ready.as_ptr(), bitmap.bitmapData(), ready.len()) };
+    let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(width, height));
+    image.addRepresentation(&bitmap);
+    Some(image)
 }
 
 pub fn message(title: &str, text: &str) {

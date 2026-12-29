@@ -13,26 +13,29 @@ use tray_icon::TrayIcon;
 use wry::{WebContext, WebView, WebViewBuilder};
 
 const WIDTH: f64 = 320.0;
-const NOTE_HEIGHT: f64 = 38.0;
 const GAP: f64 = 8.0;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Shows {
-    Nothing,
-    Panel,
-    Note,
+/// The page. It takes several processes and far more memory than everything
+/// else together, so it is only there while it may be needed.
+struct Web {
+    view: WebView, // goes first
+    _context: WebContext,
 }
 
 pub struct Panel {
-    web: WebView,
+    web: Option<Web>,
     window: Window,
-    _context: WebContext,
-    shows: Shows,
+    events: EventLoopProxy<UserEvent>,
+    note: Option<desktop::Note>,
+    open: bool,
     /// As tall as what the page shows.
     height: f64,
     /// Where the icon was when the window opened: left, top, width, height.
     icon: Option<Rect>,
     was_in_front: bool,
+    /// It opened for the person, who then clicked somewhere else before it
+    /// got to the front. A question from another computer stays instead.
+    may_miss_focus: bool,
     opened_at: Option<Instant>,
     closed_at: Option<Instant>,
 }
@@ -50,7 +53,30 @@ impl Panel {
                 .with_focused(false),
         )
         .build(target)?;
+        Ok(Panel {
+            web: None,
+            window,
+            events,
+            note: None,
+            open: false,
+            height: 200.0,
+            icon: None,
+            was_in_front: false,
+            may_miss_focus: false,
+            opened_at: None,
+            closed_at: None,
+        })
+    }
 
+    pub fn is_loaded(&self) -> bool {
+        self.web.is_some()
+    }
+
+    /// The page says "ready" when it can be used.
+    pub fn load(&mut self) -> Result<()> {
+        if self.web.is_some() {
+            return Ok(());
+        }
         // Without a place of its own, Windows' web view creates a folder next
         // to the program.
         let mut context = WebContext::new(Some(config::dir()?.join("webview")));
@@ -70,15 +96,17 @@ impl Panel {
                 r#"<script src="panel.js"></script>"#,
                 &format!("<script>{}</script>", include_str!("../../../../../ui/panel.js")),
             );
-        let web = desktop::style_web(WebViewBuilder::new_with_web_context(&mut context))
+        let events = self.events.clone();
+        let view = desktop::style_web(WebViewBuilder::new_with_web_context(&mut context))
             .with_html(page)
+            .with_incognito(true) // it has nothing to store
             .with_accept_first_mouse(true)
             .with_ipc_handler(move |request| {
                 let _ = events.send_event(UserEvent::Panel(request.into_body()));
             })
             // The page never leads anywhere.
             .with_navigation_handler(|url| url.starts_with("about:") || url.starts_with("data:"))
-            .build(&window)
+            .build(&self.window)
             .context(if MAC {
                 "cannot show the window"
             } else {
@@ -86,22 +114,17 @@ impl Panel {
                  https://developer.microsoft.com/microsoft-edge/webview2"
             })?;
         // Last, because the web view replaces what was in the window.
-        desktop::finish(&window);
-        Ok(Panel {
-            web,
-            window,
-            _context: context,
-            shows: Shows::Nothing,
-            height: 200.0,
-            icon: None,
-            was_in_front: false,
-            opened_at: None,
-            closed_at: None,
-        })
+        desktop::finish(&self.window);
+        self.web = Some(Web { view, _context: context });
+        Ok(())
+    }
+
+    pub fn unload(&mut self) {
+        self.web = None;
     }
 
     pub fn is_open(&self) -> bool {
-        self.shows == Shows::Panel
+        self.open
     }
     pub fn is_focused(&self) -> bool {
         self.is_open() && desktop::in_front(&self.window)
@@ -111,6 +134,10 @@ impl Panel {
     /// "lost" when the page inside the window gets the keyboard.
     pub fn was_left(&mut self) -> bool {
         let now = self.is_focused();
+        self.may_miss_focus &= !now;
+        if self.may_miss_focus && self.is_open() && desktop::clicked_elsewhere(&self.window) {
+            return true;
+        }
         std::mem::replace(&mut self.was_in_front, now) && !now && self.is_open()
     }
     /// A click on the icon first takes the focus away, which closes the panel.
@@ -123,20 +150,21 @@ impl Panel {
     }
 
     pub fn run(&self, script: &str) {
-        if let Err(e) = self.web.evaluate_script(script) {
+        if let Some(Err(e)) = self.web.as_ref().map(|w| w.view.evaluate_script(script)) {
             log::warn!("panel: {e}");
         }
     }
 
     pub fn open(&mut self, tray: &TrayIcon, focus: bool) {
-        self.shows = Shows::Panel;
+        self.hide_note();
+        self.open = true;
+        self.may_miss_focus = focus;
         self.opened_at = Some(Instant::now());
         self.run("showPanel()");
-        desktop::click_through(&self.window, false);
         self.place(tray, (WIDTH, self.height), false);
         desktop::show(&self.window, focus);
-        if focus {
-            let _ = self.web.focus();
+        if focus && let Some(w) = &self.web {
+            let _ = w.view.focus();
         }
     }
 
@@ -149,16 +177,19 @@ impl Panel {
         }
     }
 
-    /// The page has laid out a note and says how wide it is.
-    pub fn show_note(&mut self, tray: &TrayIcon, width: f64) {
-        if self.is_open() {
-            return;
+    /// A short message, such as "Controlling DESKTOP", in the color of the
+    /// computer it is about. Drawn without the page: it comes with every switch
+    /// and has to be there at once.
+    pub fn show_note(&mut self, tray: &TrayIcon, mac: bool, words: &str) {
+        let (icon, screens) = (icon_place(tray), self.screens());
+        let place = |size| find(&screens, icon).map(|(screen, icon)| (screen.beside(icon, size), screen.scale));
+        self.note.get_or_insert_with(desktop::Note::new).show(mac, words, place);
+    }
+
+    pub fn hide_note(&self) {
+        if let Some(note) = &self.note {
+            note.hide();
         }
-        self.shows = Shows::Note;
-        // Never in the way: clicks go to whatever is behind it.
-        desktop::click_through(&self.window, true);
-        self.place(tray, (width.clamp(60.0, 480.0), NOTE_HEIGHT), false);
-        desktop::show(&self.window, false);
     }
 
     pub fn close(&mut self) {
@@ -166,7 +197,7 @@ impl Panel {
             self.closed_at = Some(Instant::now());
             self.run("closePanel()");
         }
-        self.shows = Shows::Nothing;
+        self.open = false;
         desktop::hide(&self.window);
     }
 
@@ -174,18 +205,29 @@ impl Panel {
     /// the window stays there, even if other icons push this one aside.
     fn place(&mut self, tray: &TrayIcon, (w, h): (f64, f64), gently: bool) {
         if !gently {
-            let rect = tray.rect();
-            self.icon = rect.map(|r| (r.position.x, r.position.y, r.size.width as f64, r.size.height as f64));
+            self.icon = icon_place(tray);
         }
-        let icon = self.icon;
-        let screens: Vec<_> = self.window.available_monitors().map(|m| Screen::new(&m)).collect();
-        let around = |s: &&Screen| icon.is_some_and(|i| s.contains(s.convert(i)));
-        let Some(screen) = screens.iter().find(around).or(screens.first()) else { return };
-        // No icon to be found: the corner where it usually is.
-        let icon = icon.map(|i| screen.convert(i)).filter(|&i| screen.contains(i));
+        let screens = self.screens();
+        let Some((screen, icon)) = find(&screens, self.icon) else { return };
         let (x, y) = screen.beside(icon, (w, h));
         desktop::place(&self.window, (x, y, w * screen.unit, h * screen.unit), gently);
     }
+
+    fn screens(&self) -> Vec<Screen> {
+        self.window.available_monitors().map(|m| Screen::new(&m)).collect()
+    }
+}
+
+fn icon_place(tray: &TrayIcon) -> Option<Rect> {
+    tray.rect().map(|r| (r.position.x, r.position.y, r.size.width as f64, r.size.height as f64))
+}
+
+/// The screen with the icon, and where on it. No icon to be found: nothing,
+/// which means the corner where it usually is.
+fn find(screens: &[Screen], icon: Option<Rect>) -> Option<(&Screen, Option<Rect>)> {
+    let around = |s: &&Screen| icon.is_some_and(|i| s.contains(s.convert(i)));
+    let screen = screens.iter().find(around).or(screens.first())?;
+    Some((screen, icon.map(|i| screen.convert(i)).filter(|&i| screen.contains(i))))
 }
 
 type Rect = (f64, f64, f64, f64);

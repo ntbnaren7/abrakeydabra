@@ -26,7 +26,7 @@ secret key, together with the other computer's name and public key. It is in you
 a Mac, and in a file encrypted for your account on Windows.
 
 The app also writes a log with messages such as "connected". It can contain the names of your
-computers, never what you type. The next start replaces it.
+computers, never what you type. It keeps the latest messages, about half a megabyte at most.
 
 **How to remove it.** Choose *Forget* in the settings to remove the pairing. For the rest,
 delete the folder `abrakeydabra` in `~/Library/Application Support` on a Mac, or in
