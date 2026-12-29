@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120">
+  <!-- A pointer that is also an A. Left half: soft and silver, the Mac. Right half: crisp, blue and cut like a window, Windows.
+       The app draws the same shapes in crates/app/src/icon.rs. -->
+  <linearGradient id="tile" x2="0" y2="1"><stop stop-color="#2b2c34"/><stop offset="1" stop-color="#0e0e12"/></linearGradient>
+  <linearGradient id="silver" gradientUnits="userSpaceOnUse" x1="-20" y1="-37" x2="-20" y2="37"><stop stop-color="#fff"/><stop offset="1" stop-color="#b0b3bf"/></linearGradient>
+  <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="18" y1="-37" x2="18" y2="37"><stop stop-color="#54d1ff"/><stop offset="1" stop-color="#0a6fe8"/></linearGradient>
+  <rect x="-54" y="-54" width="108" height="108" rx="25" fill="url(#tile)"/>
+  <path fill="url(#silver)" d="M-2-33.500C-2-37-5.200-37.300-6.600-34.300L-34.500 26.500C-37 32-33.500 36.500-28.300 36.500C-24.600 36.500-22.300 35-20.600 31.800L-3.600 2.500C-2.400 .4-2-1-2-3.500Z"/>
+  <path fill="url(#blue)" d="M2-36.500H4.500L20.100 .7H2ZM3 3.300H21.300L36 36.500H22Z"/>
+</svg>

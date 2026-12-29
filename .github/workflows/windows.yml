@@ -39,16 +39,15 @@ jobs:
       - name: Take a picture of the first launch
         shell: pwsh
         run: |
-          $env:ABRA_DIR = "$env:RUNNER_TEMP\shot"
           $app = Start-Process target\release\abrakeydabra.exe -PassThru
-          Start-Sleep 4
+          Start-Sleep 8
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $size = [System.Windows.Forms.SystemInformation]::VirtualScreen
           $image = New-Object System.Drawing.Bitmap $size.Width, $size.Height
           [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($size.Location, [System.Drawing.Point]::Empty, $size.Size)
           $image.Save("$PWD\first-launch.png")
           Stop-Process $app
-          Get-Content "$env:ABRA_DIR\abra.log"
+          Get-Content "$env:APPDATA\abrakeydabra\abra.log"
 
       - name: Collect the programs
         if: ${{ !cancelled() }}
@@ -56,7 +55,6 @@ jobs:
         run: |
           New-Item -ItemType Directory out | Out-Null
           Copy-Item target\release\abrakeydabra.exe out\Abrakeydabra.exe
-          Copy-Item target\release\abra.exe out\
       - uses: actions/upload-artifact@v7
         with:
           name: Abrakeydabra-windows

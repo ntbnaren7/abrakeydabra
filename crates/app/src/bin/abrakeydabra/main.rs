@@ -4,26 +4,33 @@
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod desktop;
+mod panel;
 
 use abrakeydabra::config::{self, Config};
-use abrakeydabra::engine::{Engine, Event, Link, Status};
+use abrakeydabra::engine::{Engine, Link, Status};
 use abrakeydabra::icon::{self, Look};
-use abrakeydabra::platform;
+use abrakeydabra::vault::Owner;
+use abrakeydabra::{discovery, platform, short};
 use anyhow::Result;
+use panel::Panel;
+use serde_json::{Value, json};
 use std::fs::File;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
-use tao::event::{Event as LoopEvent, StartCause};
+use std::time::{Duration, Instant, SystemTime};
+use tao::event::{Event as LoopEvent, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 const MAC: bool = cfg!(target_os = "macos");
-const SPEEDS: [(&str, f64); 5] =
-    [("Slowest", 0.5), ("Slower", 0.75), ("Normal", 1.0), ("Faster", 1.5), ("Fastest", 2.0)];
+const HERE: &str = if MAC { "this Mac" } else { "this PC" };
 
 enum UserEvent {
-    Engine(Event),
+    /// Something in `Engine::status` may have changed.
+    Engine,
+    /// The panel says `[action, value]`; `ui/panel.js` lists them.
+    Panel(String),
+    IconClicked,
     Menu(MenuId),
     SettingsFile,
 }
@@ -36,13 +43,16 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    desktop::before_anything();
     log_to_file()?;
 
-    // macOS and Windows both insist that menus live on the main thread. This
+    // macOS and Windows both insist that windows live on the main thread. This
     // loop owns it, and other threads reach it by posting events.
     let mut events = EventLoopBuilder::<UserEvent>::with_user_event().build();
     desktop::setup(&mut events);
-    if let Err(e) = platform::prepare() {
+    // For working on the panel without handing over the keyboard.
+    let capture = config::testing("ABRA_CAPTURE").is_none_or(|v| v != "off");
+    if capture && let Err(e) = platform::prepare() {
         log::warn!("{e:#}");
     }
 
@@ -51,6 +61,14 @@ fn run() -> Result<()> {
     MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
         let _ = p.lock().unwrap().send_event(UserEvent::Menu(e.id));
     })));
+    let p = Mutex::new(proxy.clone());
+    TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+        // Menus open on press on a Mac and on release on Windows.
+        let state = if MAC { MouseButtonState::Down } else { MouseButtonState::Up };
+        if matches!(e, TrayIconEvent::Click { button: MouseButton::Left, button_state, .. } if button_state == state) {
+            let _ = p.lock().unwrap().send_event(UserEvent::IconClicked);
+        }
+    }));
     let p = proxy.clone();
     std::thread::spawn(move || {
         let mut seen = settings_changed_at();
@@ -63,47 +81,58 @@ fn run() -> Result<()> {
             seen = now;
         }
     });
-    let p = Mutex::new(proxy);
-    let engine = Engine::start(Arc::new(move |e| {
-        let _ = p.lock().unwrap().send_event(UserEvent::Engine(e));
-    }))?;
+    let p = Mutex::new(proxy.clone());
+    let engine = Engine::start(
+        Owner::App,
+        capture,
+        Arc::new(move || {
+            let _ = p.lock().unwrap().send_event(UserEvent::Engine);
+        }),
+    )?;
 
     let mut app: Option<App> = None;
     let mut engine = Some(engine);
-    events.run(move |event, _, flow| {
-        *flow = ControlFlow::Wait;
-        match event {
-            LoopEvent::NewEvents(StartCause::Init) => match App::new(engine.take().expect("runs once")) {
-                Ok(mut a) => {
-                    a.refresh();
-                    if a.engine.status().link == Link::NotPaired && a.config.peer_key().is_err() {
-                        a.pair(); // first launch: a silent new icon would be easy to miss
+    events.run(move |event, target, flow| {
+        let mut quit = false;
+        match (event, &mut app) {
+            (LoopEvent::NewEvents(StartCause::Init), _) => {
+                let made = Panel::new(target, proxy.clone())
+                    .and_then(|panel| App::new(engine.take().expect("runs once"), panel));
+                match made {
+                    Ok(a) => app = Some(a),
+                    Err(e) => {
+                        log::error!("{e:#}");
+                        desktop::message("Abrakeydabra could not start", &format!("{e:#}"));
+                        quit = true;
                     }
-                    app = Some(a);
-                }
-                Err(e) => {
-                    desktop::message("Abrakeydabra could not start", &format!("{e:#}"));
-                    *flow = ControlFlow::Exit;
-                }
-            },
-            LoopEvent::UserEvent(UserEvent::SettingsFile) => {
-                if let Some(a) = &mut app {
-                    a.check_settings_file();
                 }
             }
-            LoopEvent::UserEvent(UserEvent::Engine(e)) => {
-                if let Some(a) = &mut app {
-                    a.engine_event(e);
+            (LoopEvent::NewEvents(_), Some(a)) => a.tick(),
+            // macOS: the app was opened again while running.
+            (LoopEvent::Reopen { .. }, Some(a)) => a.open_panel(true),
+            (LoopEvent::UserEvent(UserEvent::SettingsFile), Some(a)) => a.check_settings_file(),
+            (LoopEvent::UserEvent(UserEvent::Engine), Some(a)) => a.refresh(),
+            (LoopEvent::UserEvent(UserEvent::Panel(text)), Some(a)) => quit = a.panel_says(&text),
+            (LoopEvent::UserEvent(UserEvent::IconClicked), Some(a)) => a.icon_clicked(),
+            (LoopEvent::UserEvent(UserEvent::Menu(id)), Some(a)) => {
+                if id == *a.open.id() {
+                    a.open_panel(true);
                 }
+                quit = id == *a.quit.id();
             }
-            LoopEvent::UserEvent(UserEvent::Menu(id)) => {
-                if let Some(a) = &mut app
-                    && a.clicked(&id)
-                {
-                    *flow = ControlFlow::Exit;
-                }
-            }
+            (LoopEvent::WindowEvent { event: WindowEvent::ThemeChanged(_), .. }, Some(a)) => a.draw_panel(),
+            (LoopEvent::WindowEvent { event: WindowEvent::CloseRequested, .. }, Some(a)) => a.panel.close(),
             _ => {}
+        }
+        if quit {
+            if let Some(a) = &app {
+                a.engine.stop();
+                // Let the goodbye reach the other computer.
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            *flow = ControlFlow::Exit;
+        } else {
+            *flow = app.as_ref().and_then(App::next_tick).map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         }
     })
 }
@@ -113,7 +142,10 @@ fn run() -> Result<()> {
 fn log_to_file() -> Result<()> {
     std::fs::create_dir_all(config::dir()?)?;
     let file = File::create(config::log_file()?)?;
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+    // The usual `RUST_LOG` could make libraries write down more than we want.
+    let level = config::testing("ABRA_LOG").and_then(|l| l.into_string().ok()).unwrap_or("info".into());
+    env_logger::Builder::new()
+        .parse_filters(&level)
         .format_target(false)
         .target(env_logger::Target::Pipe(Box::new(file)))
         .init();
@@ -126,224 +158,254 @@ struct App {
     config: Config,
     settings_seen: Option<SystemTime>,
     tray: TrayIcon,
-    look: Option<Look>,
-    status: MenuItem,
-    permission: MenuItem,
-    switch: MenuItem,
-    pair: MenuItem,
-    swap: CheckMenuItem,
-    pointer: Vec<CheckMenuItem>,
-    scroll: Vec<CheckMenuItem>,
-    login: CheckMenuItem,
-    settings: MenuItem,
-    log: MenuItem,
+    open: MenuItem,
     quit: MenuItem,
+    look: Option<Look>,
+    panel: Panel,
+    /// The page has loaded.
+    ready: bool,
+    before: Status,
+    /// Switched at least once since pairing, so no more hints.
+    used: bool,
+    login: bool,
+    address: String,
+    /// When the panel or note goes away by itself.
+    close_at: Option<Instant>,
 }
 
 impl App {
-    fn new(engine: Engine) -> Result<Self> {
-        let item = |text: &str| MenuItem::new(text, true, None);
-        let check = |text: &str| CheckMenuItem::new(text, true, false, None);
-        let speeds = || SPEEDS.iter().map(|(name, _)| check(name)).collect::<Vec<_>>();
-        let submenu = |title: &str, items: &[CheckMenuItem]| {
-            let items: Vec<&dyn IsMenuItem> = items.iter().map(|i| i as &dyn IsMenuItem).collect();
-            Submenu::with_items(title, true, &items)
-        };
-
-        let status = MenuItem::new("Starting", false, None);
-        let permission = item("");
-        let switch = item("");
-        let pair = item("");
-        let swap = check(if MAC { "Swap Command and Ctrl" } else { "Swap Ctrl and Command" });
-        let (pointer, scroll) = (speeds(), speeds());
-        let login = check(if MAC { "Open at Login" } else { "Start with Windows" });
-        let settings = item("Edit Settings File…");
-        let log = item("Show Log");
-        let quit = item("Quit Abrakeydabra");
-        let line = PredefinedMenuItem::separator;
-
-        let menu = Menu::with_items(&[
-            &status,
-            &permission,
-            &line(),
-            &switch,
-            &line(),
-            &pair,
-            &line(),
-            // These act on input arriving here, so each computer has its own.
-            &MenuItem::new("When the other computer controls this one:", false, None),
-            &swap,
-            &submenu("Pointer Speed", &pointer)?,
-            &submenu("Scroll Speed", &scroll)?,
-            &line(),
-            &login,
-            &settings,
-            &log,
-            &line(),
-            &quit,
-        ])?;
-        let tray = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Abrakeydabra").build()?;
-        Ok(App {
+    fn new(engine: Engine, panel: Panel) -> Result<Self> {
+        // The right mouse button. Everything else is in the panel.
+        let open = MenuItem::new("Open Abrakeydabra", true, None);
+        let quit = MenuItem::new("Quit", true, None);
+        let menu = Menu::with_items(&[&open, &quit])?;
+        let tray = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip("Abrakeydabra")
+            .build()?;
+        let before = engine.status();
+        let config = Config::load()?;
+        let mut app = App {
             engine,
-            config: Config::load()?,
+            config,
             settings_seen: settings_changed_at(),
             tray,
-            look: None,
-            status,
-            permission,
-            switch,
-            pair,
-            swap,
-            pointer,
-            scroll,
-            login,
-            settings,
-            log,
+            open,
             quit,
-        })
+            look: None,
+            panel,
+            ready: false,
+            before,
+            used: false,
+            login: false,
+            address: String::new(),
+            close_at: None,
+        };
+        app.draw_icon();
+        Ok(app)
     }
 
-    /// Make the icon and menu match reality.
+    /// The engine changed: react to what is new, then draw.
     fn refresh(&mut self) {
         let now = self.engine.status();
-        let text = status_text(&now);
-        self.status.set_text(&text);
-        let _ = self.tray.set_tooltip(Some(format!("Abrakeydabra: {text}")));
+        let before = std::mem::replace(&mut self.before, now.clone());
+        let pairing = |s: &Status| matches!(s.link, Link::Asking | Link::Asked | Link::Confirm);
 
-        let look = match (&now.link, now.controlling) {
-            (_, true) => Look::Casting,
-            (Link::Connected(_), _) if now.capturing => Look::Ready,
+        if pairing(&before) && !pairing(&now) {
+            self.reload(); // it may have saved an address
+            self.used = false;
+        }
+        if now.controlling || now.controlled {
+            self.used = true;
+        }
+        self.draw_icon();
+        self.draw_panel();
+        if !self.ready {
+            return;
+        }
+
+        let question = |s: &Status| matches!(s.link, Link::Asked | Link::Confirm);
+        if question(&now) && !question(&before) {
+            // Without the focus, so that nothing being typed answers it.
+            self.close_at = None;
+            if !self.panel.is_open() {
+                self.open_panel(false);
+            }
+        } else if pairing(&before) && !pairing(&now) && !self.panel.is_focused() {
+            self.open_panel(false); // show how it ended
+            self.close_in(6000);
+        } else if now.capturing && !before.capturing && now.link == Link::Nearby {
+            self.open_panel(true); // the permission is there; go on with the next step
+        }
+
+        if (now.controlling, now.controlled) != (before.controlling, before.controlled) {
+            if self.panel.is_open() {
+                if now.controlling {
+                    self.close_in(900); // long enough to see the mark move
+                }
+            } else if let Some((theirs, words)) = note(&before, &now) {
+                let os = if MAC != theirs { "mac" } else { "windows" };
+                self.panel.run(&format!("showNote({}, {})", json!(os), json!(words)));
+            }
+        }
+    }
+
+    fn draw_icon(&mut self) {
+        let now = &self.before;
+        let _ = self.tray.set_tooltip(Some(format!("Abrakeydabra: {}", summary(now))));
+        let look = match (now.link, now.controlling) {
+            (_, true) => Look::Away,
+            (Link::Connected, _) if now.capturing => Look::Ready,
             _ => Look::Off,
         };
         if self.look != Some(look) {
             const SIZE: u32 = 36;
-            let mono = MAC && look != Look::Casting;
-            match Icon::from_rgba(icon::tray(SIZE, look, mono), SIZE, SIZE) {
-                Ok(image) => desktop::set_icon(&self.tray, image, mono),
+            let template = MAC && look != Look::Away;
+            match Icon::from_rgba(icon::tray(SIZE, look, MAC), SIZE, SIZE) {
+                Ok(image) => desktop::set_icon(&self.tray, image, template),
                 Err(e) => log::warn!("icon: {e}"),
             }
             self.look = Some(look);
         }
-
-        self.permission.set_enabled(!now.capturing);
-        self.permission.set_text(match (now.capturing, MAC) {
-            (true, _) => format!("Switch with {}", hotkey_text(&self.config.hotkey)),
-            (false, true) => "Allow Keyboard Access…".into(),
-            (false, false) => "Starting input capture…".into(),
-        });
-        self.switch.set_enabled(matches!(now.link, Link::Connected(_)) && now.capturing);
-        self.switch.set_text(match (&now.link, now.controlling) {
-            (_, true) => "Bring Keyboard and Pointer Back".into(),
-            (Link::Connected(name), _) => format!("Send Keyboard and Pointer to {}", short(name)),
-            _ => "Send Keyboard and Pointer".into(),
-        });
-        self.pair.set_enabled(now.link != Link::Pairing);
-        self.pair.set_text(match now.link {
-            Link::ShowingCode(_) => "Cancel Pairing",
-            _ if MAC => "Pair with a Windows PC…",
-            _ => "Pair with a Mac…",
-        });
-
-        self.swap.set_checked(self.config.swap_ctrl_cmd);
-        for (items, value) in [(&self.pointer, self.config.pointer_speed), (&self.scroll, self.config.scroll_speed)] {
-            for (item, (_, speed)) in items.iter().zip(SPEEDS) {
-                item.set_checked(speed == value);
-            }
-        }
-        self.login.set_checked(desktop::starts_at_login());
     }
 
-    fn engine_event(&mut self, event: Event) {
-        if let Event::Paired(result) = event {
-            self.reload();
-            self.refresh();
-            match result {
-                Ok(name) => desktop::message(
-                    &format!("Paired with {}", short(&name)),
-                    &format!(
-                        "Press {} on either keyboard to send it, and its pointer, to the other computer. \
-                         Press it again to come back.",
-                        hotkey_text(&self.config.hotkey)
-                    ),
-                ),
-                Err(problem) => desktop::message("Pairing did not work", &problem),
-            }
+    fn draw_panel(&self) {
+        if !self.ready {
+            return;
         }
-        self.refresh();
+        let mut state = json!(self.before);
+        let more = json!({
+            "os": if MAC { "mac" } else { "windows" },
+            "theme": self.panel.theme(),
+            "me": platform::machine_name(),
+            "dials": self.engine.dials(),
+            "address": self.address,
+            "fresh": self.before.fresh && !self.used,
+            "hotkey": self.config.hotkey,
+            "swap": self.config.swap_ctrl_cmd,
+            "pointer": self.config.pointer_speed,
+            "scroll": self.config.scroll_speed,
+            "login": self.login,
+        });
+        if let (Value::Object(state), Value::Object(more)) = (&mut state, more) {
+            state.extend(more);
+        }
+        self.panel.run(&format!("update({state})"));
+    }
+
+    fn open_panel(&mut self, focus: bool) {
+        // Things only looked up when someone will see them.
+        self.login = desktop::starts_at_login();
+        self.address = discovery::my_addresses().into_iter().next().unwrap_or_default();
+        self.close_at = None;
+        self.draw_panel();
+        self.panel.open(&self.tray, focus);
+    }
+
+    fn icon_clicked(&mut self) {
+        if self.panel.is_open() {
+            self.panel.close();
+        } else if !self.panel.just_closed() {
+            self.open_panel(true);
+        }
+    }
+
+    fn close_in(&mut self, ms: u64) {
+        self.close_at = Some(Instant::now() + Duration::from_millis(ms));
+    }
+
+    /// Nothing needs watching while the window is closed.
+    fn next_tick(&self) -> Option<Instant> {
+        let look = self.panel.is_open().then(|| Instant::now() + Duration::from_millis(100));
+        look.into_iter().chain(self.close_at).min()
+    }
+
+    fn tick(&mut self) {
+        let time_is_up = self.close_at.take_if(|t| *t <= Instant::now()).is_some();
+        if time_is_up || self.panel.was_left() {
+            self.panel.close();
+        }
     }
 
     /// Returns true when it is time to quit.
-    fn clicked(&mut self, id: &MenuId) -> bool {
-        let index = |items: &[CheckMenuItem]| items.iter().position(|i| i.id() == id);
-        if id == self.quit.id() {
-            self.engine.stop();
-            // Let the goodbye reach the other computer.
-            std::thread::sleep(Duration::from_millis(100));
-            return true;
-        } else if id == self.switch.id() {
-            self.engine.switch();
-        } else if id == self.pair.id() {
-            self.pair();
-        } else if id == self.permission.id() {
-            desktop::open_permissions();
-        } else if id == self.swap.id() {
-            self.change(|c| c.swap_ctrl_cmd = !c.swap_ctrl_cmd);
-        } else if let Some(i) = index(&self.pointer) {
-            self.change(|c| c.pointer_speed = SPEEDS[i].1);
-        } else if let Some(i) = index(&self.scroll) {
-            self.change(|c| c.scroll_speed = SPEEDS[i].1);
-        } else if id == self.login.id() {
-            if let Err(e) = desktop::set_start_at_login(!desktop::starts_at_login()) {
-                desktop::message("Could not change this setting", &format!("{e:#}"));
+    fn panel_says(&mut self, text: &str) -> bool {
+        let Ok((action, value)) = serde_json::from_str::<(String, Value)>(text) else { return false };
+        match action.as_str() {
+            "ready" => {
+                self.ready = true;
+                self.draw_panel();
+                // First launch: a silent new icon would be easy to miss.
+                if self.before.link == Link::Nearby {
+                    self.open_panel(true);
+                }
             }
-        } else if id == self.settings.id() {
-            // Write it first, so there is something to edit.
-            if let Err(e) = self.config.save().and_then(|path| desktop::open_text(&path)) {
-                desktop::message("Could not open the settings", &format!("{e:#}"));
+            "note" => {
+                self.panel.show_note(&self.tray, value.as_f64().unwrap_or(200.0));
+                if !self.panel.is_open() {
+                    self.close_in(1500);
+                }
             }
-            self.settings_seen = settings_changed_at();
-        } else if id == self.log.id()
-            && let Err(e) = config::log_file().and_then(|path| desktop::open_text(&path))
-        {
-            desktop::message("Could not open the log", &format!("{e:#}"));
+            "height" => self.panel.set_height(&self.tray, value.as_f64().unwrap_or(200.0)),
+            "close" => self.panel.close(),
+            "quit" => return true,
+            "switch" => self.engine.switch(),
+            "browse" => self.engine.browse(value == true),
+            "connect" => self.engine.connect(value.as_str().unwrap_or_default()),
+            "connect-address" => self.engine.connect_address(value.as_str().unwrap_or_default()),
+            "allow" => self.engine.answer(true),
+            "refuse" => self.engine.answer(false),
+            "cancel" => self.engine.cancel_pairing(),
+            "forget" => {
+                if let Err(e) = self.engine.forget() {
+                    desktop::message("Could not forget this computer", &format!("{e:#}"));
+                }
+            }
+            "permission" => desktop::open_permissions(),
+            "set" => self.set(&value),
+            "settings-file" => {
+                // Write it first, so there is something to edit.
+                if let Err(e) = self.config.save().and_then(|path| desktop::open_text(&path)) {
+                    desktop::message("Could not open the settings", &format!("{e:#}"));
+                }
+                self.settings_seen = settings_changed_at();
+            }
+            "log" => {
+                if let Err(e) = config::log_file().and_then(|path| desktop::open_text(&path)) {
+                    desktop::message("Could not open the log", &format!("{e:#}"));
+                }
+            }
+            other => log::warn!("the panel said {other:?}"),
         }
-        self.refresh();
         false
     }
 
-    /// The Mac shows a code and the PC enters it, because connecting *out* of
-    /// Windows does not trigger its firewall question.
-    fn pair(&mut self) {
-        if matches!(self.engine.status().link, Link::ShowingCode(_)) {
-            self.engine.cancel_pairing();
-            return;
-        }
-        #[cfg(target_os = "macos")]
-        match self.engine.show_code() {
-            Ok(code) => {
-                self.refresh();
-                desktop::show_code(&platform::machine_name(), &code);
+    fn set(&mut self, values: &Value) {
+        if let Some(on) = values["login"].as_bool() {
+            if let Err(e) = desktop::set_start_at_login(on) {
+                desktop::message("Could not change this setting", &format!("{e:#}"));
             }
-            Err(e) => desktop::message("Could not start pairing", &format!("{e:#}")),
+            self.login = desktop::starts_at_login();
+        } else {
+            // The file may have changed since we last read it.
+            let saved = Config::load().and_then(|mut c| {
+                c.swap_ctrl_cmd = values["swap"].as_bool().unwrap_or(c.swap_ctrl_cmd);
+                c.pointer_speed = values["pointer"].as_f64().unwrap_or(c.pointer_speed);
+                c.scroll_speed = values["scroll"].as_f64().unwrap_or(c.scroll_speed);
+                c.save()
+            });
+            if let Err(e) = saved {
+                desktop::message("Could not save the settings", &format!("{e:#}"));
+            }
+            self.reload();
         }
-        #[cfg(windows)]
-        if let Some((address, code)) = desktop::ask_code() {
-            self.engine.enter_code(address, code);
-        }
-    }
-
-    fn change(&mut self, edit: impl FnOnce(&mut Config)) {
-        edit(&mut self.config);
-        if let Err(e) = self.config.save() {
-            desktop::message("Could not save the settings", &format!("{e:#}"));
-        }
-        self.reload();
+        self.draw_panel();
     }
 
     fn check_settings_file(&mut self) {
         if settings_changed_at() != self.settings_seen {
             self.reload();
-            self.refresh();
+            self.draw_panel();
         }
     }
 
@@ -360,33 +422,29 @@ fn settings_changed_at() -> Option<SystemTime> {
     std::fs::metadata(config::file().ok()?).ok()?.modified().ok()
 }
 
-fn status_text(now: &Status) -> String {
-    match &now.link {
-        _ if !now.capturing && MAC => "Needs permission to see the keyboard".into(),
-        Link::NotPaired => "Not paired yet".into(),
-        Link::Pairing => "Pairing…".into(),
-        Link::ShowingCode(code) => format!("Pairing code: {code}"),
-        Link::Waiting(name, None) => format!("Looking for {}…", short(name)),
-        Link::Waiting(name, Some(problem)) => format!("Cannot connect to {}: {problem}", short(name)),
-        Link::Connected(name) if now.controlling => format!("Controlling {}", short(name)),
-        Link::Connected(name) if now.controlled => format!("Controlled by {}", short(name)),
-        Link::Connected(name) => format!("Connected to {}", short(name)),
+/// What to say after a switch, and whether it is about the other computer.
+fn note(before: &Status, now: &Status) -> Option<(bool, String)> {
+    let peer = short(if now.peer.is_empty() { &before.peer } else { &now.peer });
+    Some(match (before, now) {
+        (_, Status { controlling: true, .. }) => (true, format!("Controlling {peer}")),
+        (Status { controlling: true, .. }, _) => (false, format!("Back on {HERE}")),
+        (_, Status { controlled: true, .. }) => (true, format!("{peer} is controlling {HERE}")),
+        (Status { controlled: true, .. }, _) => (true, format!("{peer} left")),
+        _ => return None,
+    })
+}
+
+fn summary(now: &Status) -> String {
+    let peer = short(&now.peer);
+    match now.link {
+        _ if !now.capturing && MAC => "needs a permission".into(),
+        Link::Nearby => "not connected yet".into(),
+        Link::Asking | Link::Confirm => format!("connecting to {peer}"),
+        Link::Asked => format!("{peer} wants to connect"),
+        Link::Waiting => format!("looking for {peer}"),
+        Link::Connected if now.controlling => format!("controlling {peer}"),
+        Link::Connected => format!("connected to {peer}"),
     }
-}
-
-/// "Narens-MacBook-Air.local" is an address; people want the name.
-fn short(name: &str) -> &str {
-    name.strip_suffix(".local").unwrap_or(name)
-}
-
-fn hotkey_text(hotkey: &str) -> String {
-    let part = |p: &str| match (p.trim().to_lowercase().as_str(), MAC) {
-        ("alt", true) => "Option".to_owned(),
-        ("cmd" | "gui" | "win", true) => "Command".to_owned(),
-        ("cmd" | "gui" | "win", false) => "Win".to_owned(),
-        (p, _) => p[..1].to_uppercase() + &p[1..],
-    };
-    hotkey.split('+').map(part).collect::<Vec<_>>().join("+")
 }
 
 #[cfg(test)]
@@ -394,12 +452,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn texts() {
-        assert_eq!(short("Narens-MacBook-Air.local"), "Narens-MacBook-Air");
-        let alt = if MAC { "Option" } else { "Alt" };
-        assert_eq!(hotkey_text("ctrl+alt+space"), format!("Ctrl+{alt}+Space"));
-        let status = |link, capturing| status_text(&Status { link, controlling: false, controlled: true, capturing });
-        assert_eq!(status(Link::Connected("PC".into()), true), "Controlled by PC");
-        assert_eq!(status(Link::Waiting("PC".into(), None), true), "Looking for PC…");
+    fn notes() {
+        let status = |controlling, controlled| Status {
+            link: Link::Connected,
+            peer: "MacBook-Air.local".into(),
+            known: None,
+            fresh: false,
+            nearby: vec![],
+            number: String::new(),
+            problem: None,
+            error: None,
+            controlling,
+            controlled,
+            capturing: true,
+        };
+        let say = |a, b| note(&a, &b).map(|(_, words)| words);
+        assert_eq!(say(status(false, false), status(true, false)).unwrap(), "Controlling MacBook-Air");
+        assert_eq!(say(status(true, false), status(false, false)).unwrap(), format!("Back on {HERE}"));
+        assert_eq!(say(status(false, true), status(true, false)).unwrap(), "Controlling MacBook-Air");
+        assert_eq!(say(status(false, true), status(false, false)).unwrap(), "MacBook-Air left");
+        assert_eq!(summary(&status(false, true)), "connected to MacBook-Air");
     }
 }

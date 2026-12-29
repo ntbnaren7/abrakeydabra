@@ -108,7 +108,7 @@ algorithm). Every key press is a small write, so this must be off.
 
 **Threads, not async.** Async Rust pays off with thousands of connections. We
 have one, and the OS hooks need a dedicated thread regardless. Plain threads
-joined by queues are easier to follow and keep the program under 1 MB.
+joined by queues are easier to follow and keep the program small.
 
 **A known enemy: AWDL.** AirDrop makes a Mac's Wi-Fi briefly leave your
 network's channel, which can cause stutter. If you see it, try turning AirDrop
@@ -122,24 +122,74 @@ So two things matter: nobody can read it, and nobody else can send it.
 We use **Noise**, the framework behind WireGuard, through the `snow` crate. The
 rule in cryptography is never to invent your own; we only choose a handshake.
 
-- **Pairing** (`XXpsk3`): the machines exchange public keys. Someone in the
-  middle could swap in their own, so both sides must also prove they know the
-  code you typed.
+- **Pairing** (`XX`): the machines exchange public keys. Someone in the middle
+  could swap in their own, so both screens then show a number made from this one
+  conversation. In the middle there would be two conversations, so two numbers.
 - **Later connections** (`KK`): each side already knows the other's key, and
   anyone else fails before being able to send a key press.
 
-*Why is the code 16 characters and not 6 digits?* An attacker who records the
-handshake can test codes on their own computer. A million is nothing; 80 random
-bits is out of reach. A short code needs a different method (a PAKE), which may
-be a good later improvement.
+*Six digits are easy to guess. Why is that enough?* The attacker would try keys on
+their own computer until both numbers happen to match, and a million tries take
+seconds. So each side also adds a random value, and the dialing side must first
+send a fingerprint of its value (a "commitment") before it sees the other one.
+Now nobody can try anything out in advance: there is one attempt, at one in a
+million, in front of a person. Bluetooth's "do these numbers match?" works the
+same way. *The first version used a 16-character code to type.* It was as safe, but
+a chore.
+
+**Why must both people confirm?** Say only the asked computer had to. It would be sure
+of the other one, but not the reverse: someone posing as it on your network could
+answer "allowed" first, and then control the computer that asked. So the number is
+confirmed on both, in any order, and neither saves anything before both have agreed.
+
+**Where the trust is kept** (`app/vault.rs`). Whoever can change "the computer I trust"
+controls this one. An early version kept it in the settings file, which any program
+can write. That was a real hole on a Mac: a program *without* permission to control
+the computer could add itself there and borrow ours.
+
+- *macOS:* the login keychain. macOS marks each entry with the program that made it.
+  Others cannot read ours, and an entry planted by another program is ignored, even one
+  that claims to be ours. There is a test that tries. Two details matter: we open that
+  one keychain by its path, because the normal search also looks in keychains that
+  another program added, and we never let macOS ask "allow access?" about a foreign
+  entry, because nobody can judge that question. What an attacker can still do is
+  delete the entry, which only unpairs.
+- *Windows:* a file encrypted for your user account (DPAPI). That protects copies and
+  backups, and keeps other users out. It does not stop a program running as you.
+  Windows has no such border between programs: that one could already read and
+  send keys without us.
+
+**Switches for testing** (`ABRA_DIR` and others) are left out of release builds.
+Otherwise a program could start the real app, permission included, with settings of
+its own. The terminal version keeps its own pairing for a similar reason: a script can
+type "y".
 
 *Why not TLS?* It is built around certificates and authorities that vouch for
 names. Two laptops that trust exactly one key do not need any of that.
 
+## 6. Finding each other (`app/discovery.rs`, `app/pairing.rs`)
+
+Every two seconds, a PC that is not connected calls out to the whole network (a
+UDP broadcast) and Macs answer. If you click *Connect* on the Mac, its answer says
+"please call me", and the PC does. Once connected, the calling stops, and strangers
+can no longer see the computers or ask anything.
+
+Nothing in these messages is trusted, because anyone can send them. They only say
+where to look. The handshake decides who is really there. That also makes changing
+addresses harmless: the PC recognizes its Mac by key, wherever it is now.
+
+*Why not Bonjour (mDNS), the usual way?* Windows would have to listen for others,
+which raises its firewall question, and it needs a large library for one small
+message. *The cost:* macOS asks for permission to use the local network.
+
+**Being asked is safe to ignore.** A request opens the panel without taking the
+keyboard, and *Allow* does not react for the first moment, so typing or clicking
+something else cannot accept it. After *Don't allow* there is silence for 20 seconds.
+
 **Why does Windows dial the Mac?** Opening a port on Windows raises a firewall
 prompt; connecting outwards does not. It has nothing to do with who controls whom.
 
-## 6. Injecting input
+## 7. Injecting input
 
 `CGEventPost` on macOS and `SendInput` on Windows. Details that matter:
 
@@ -153,10 +203,10 @@ prompt; connecting outwards does not. It has nothing to do with who controls who
 - **Display scaling.** Movement is sent in points, so it covers the same
   distance on a 100% and a 200% display.
 
-## 7. The menu bar and tray app (`app/engine.rs`, `app/bin/abrakeydabra`)
+## 8. The menu bar and tray app (`app/engine.rs`, `app/bin/abrakeydabra`)
 
 **One engine, two front ends.** `engine.rs` does the work and reports a status.
-The menu and the terminal command both sit on top of it. Neither contains any
+The panel and the terminal command both sit on top of it. Neither contains any
 connection logic, so they cannot drift apart.
 
 **Two programs instead of one.** Windows decides *when a program is built*
@@ -165,32 +215,68 @@ behind the tray icon; one that does not cannot print. So there is `abrakeydabra`
 for the tray and `abra` for the terminal.
 
 **Libraries here, not in the input code.** Hooks are what this app is about, so
-those are written directly against the OS. A menu is ordinary plumbing, so `tao`
-(event loop) and `tray-icon` (icon and menu) handle it. *Rejected:* Tauri or
-Electron, which bring a whole web view for what is a menu and three dialogs.
+those are written directly against the OS. A window and an icon are ordinary plumbing, so `tao`
+(event loop, window), `tray-icon` and `wry` (web view) handle them.
 
-**Who owns which thread.** Both systems require menus to live on the main thread.
-Input capture used to live there; now it has its own, so an open menu can never
-delay your typing. Threads talk to the menu only by posting events to its loop.
+**Who owns which thread.** Both systems require windows to live on the main thread.
+Input capture has its own, so an open panel can never delay your typing. Threads
+talk to the panel only by posting events to its loop.
 
-**One network thread, one job at a time.** Pairing and staying connected both
-need the port. Rather than locking it, a single thread does either one or the
-other. A new job cancels the current one, by closing its socket if it is waiting.
+**Network threads.** One looks for other computers. One keeps the connection: the PC
+keeps dialing, the Mac keeps its port open. Pairing gets a thread of its own while it
+lasts. *Before*, one thread did either pairing or connecting, but now a request may
+come in at any time. The first message tells the two kinds of visitor apart by its
+length, so one port is enough.
 
 **A lock file** stops a second copy from starting. Two copies would both grab
 the keyboard. The OS releases the lock even after a crash.
 
-**The icon is drawn by code** (`icon.rs`), so it is sharp at every size. On a Mac
-it is a "template": pure black, which macOS recolors for light and dark menu bars.
-
-**Asking for a code on Windows.** Windows has no ready-made text prompt, so the
-dialog is described in memory in the same binary layout that .exe files use.
+**The logo** is a mouse pointer that is also the letter A. Its left half is the
+Mac, soft and silver; its right half is Windows, crisp, blue and cut like a window.
+It is drawn by code (`icon.rs`), so it is sharp at every size. On a Mac the menu bar
+version is a "template": pure black, which macOS recolors for light and dark menu
+bars. Windows does not recolor, so there it uses colors that show up on both. While
+you control the other computer it becomes a tile in that computer's color.
 
 **Permissions and signatures.** macOS ties the Accessibility permission to an
-app's signature. Without a paid Developer ID the signature is different for each
-build, so a rebuilt app must be allowed again.
+app's signature, and the keychain does the same with our entry. Without a paid
+Developer ID the signature is different for each build, so a rebuilt app must be
+allowed and paired again.
 
-## 8. Limits set by the operating systems
+**The panel is a web page** (`ui/`). `panel.js` and `panel.css` draw it from a state
+object and report clicks. They know nothing about keyboards or networks. In a
+browser, `preview.js` plays the engine for two pretend computers. In the app, the
+real engine supplies the same state, so what you try is what ships.
+
+*Why not native controls?* The design would have to be written twice, in AppKit and
+Win32, and every small change would need a build on each. The price is memory for a
+web view and a slightly larger program. `wry` (from the makers of `tao`) uses the
+web view each system already has. Electron would bundle a whole browser.
+
+*Is a web page in the app safe?* It is built into the program, its rules forbid it to
+load anything from anywhere, and it cannot navigate away. Names of other computers
+are only ever inserted as text.
+
+**A window that behaves like a menu.** It opens by the icon and closes when you turn
+to something else. The app asks the system which window is in front rather than
+listening for "focus lost": on Windows that message already comes when the page
+*inside* the window gets the keyboard. On a Mac, closing it hands the keyboard back to
+the app you were in. The short "Controlling ..." note is the same window, made small,
+and never takes the keyboard.
+
+**It looks like a part of the system.** The panel is the list both systems already use
+to choose a sound output, with computers instead of speakers: the marked one has your
+keyboard, and clicking the other one switches. People know how it works before they
+read it. Each system gets its own type, corners, accent color and way of marking: macOS
+fills the icon, Windows puts a bar next to the row. *An earlier version had drawn
+laptops, glows and moving rings.* They were decoration, and made the important part, one
+click, harder to find.
+
+**Icons** are from Phosphor (MIT license). `scripts/icons.mjs` copies the few in use
+into `ui/icons.js` together with the license, so nothing is loaded from the internet.
+There are no Apple or Windows logos, because those are trademarks.
+
+## 9. Limits set by the operating systems
 
 - **Windows admin windows.** A normal program may not send input to a more
   privileged one (UIPI), and is not told that it failed. While an admin window
@@ -207,10 +293,13 @@ build, so a rebuilt app must be allowed again.
 
 ```text
 crates/core   no OS code: keys, router, protocol, encryption, sessions
-crates/app    engine, settings, icon, platform/ (hooks), bin/ (menu app and terminal command)
+crates/app    engine, discovery, pairing, vault, settings, icon, platform/ (hooks), bin/ (menu app
+              and terminal command)
+ui            the panel, and a page to try it in a browser
 ```
 
 The split exists for testing. Everything subtle is in `core` and can be tested on
 any machine, including two complete simulated laptops talking over a real socket
-(`crates/core/tests/two_machines.rs`). The platform files stay thin because they
+(`crates/core/tests/two_machines.rs`). `crates/app/tests/pairing.rs` starts the real
+program twice and lets the two find each other and pair. The platform files stay thin because they
 can only be checked on real hardware.

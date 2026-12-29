@@ -71,16 +71,9 @@ pub fn run_injector<I: Injector>(mut applier: Applier<I>, me: Os, commands: Rece
     }
 }
 
-/// Runs until the connection ends, then puts everything back as it was.
-pub fn run(
-    mut reader: SecureReader,
-    mut writer: SecureWriter,
-    me: Os,
-    my_name: &str,
-    router: &Arc<Mutex<Router>>,
-    injector: &Sender<Command>,
-    on_up: impl FnOnce(&str),
-) -> Result<()> {
+/// Exchange names and versions. An answer also proves that the other side is
+/// really there: a recording of an old handshake gets this far, but no further.
+pub fn greet(reader: &mut SecureReader, writer: &mut SecureWriter, me: Os, my_name: &str) -> Result<(Os, String)> {
     writer.write(&[Message::Hello { version: VERSION, os: me, name: my_name.into() }])?;
     let Message::Hello { version, os, name } = reader.read()? else {
         bail!("peer did not introduce itself");
@@ -88,13 +81,24 @@ pub fn run(
     if version != VERSION {
         bail!("{name} speaks protocol {version}, this build speaks {VERSION}; update the older one");
     }
-    log::info!("connected to {name} ({os:?})");
-    injector.send(Command::Peer(os))?;
+    Ok((os, name))
+}
+
+/// Runs until the connection ends, then puts everything back as it was.
+pub fn run(
+    mut reader: SecureReader,
+    mut writer: SecureWriter,
+    peer: Os,
+    router: &Arc<Mutex<Router>>,
+    injector: &Sender<Command>,
+    on_up: impl FnOnce(),
+) -> Result<()> {
+    injector.send(Command::Peer(peer))?;
 
     let (tx, rx) = channel();
     let started = Instant::now();
     router.lock().unwrap().connected(tx.clone());
-    on_up(&name);
+    on_up();
     let writing = thread::spawn(move || {
         if let Err(e) = write_loop(&mut writer, rx, started) {
             log::debug!("writer stopped: {e:#}");
@@ -139,7 +143,7 @@ fn read_loop(
 ) -> Result<()> {
     let mut trips = Vec::new();
     loop {
-        match reader.read()? {
+        match reader.read::<Message>()? {
             Message::Enter => router.lock().unwrap().peer_entered(),
             Message::Leave => {
                 router.lock().unwrap().peer_left();

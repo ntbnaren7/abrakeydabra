@@ -44,9 +44,9 @@ fn main() {
 
     // For looking at, not shipped.
     if let Some(dir) = std::env::args().nth(1) {
-        for look in [Look::Off, Look::Ready, Look::Casting] {
-            for mono in [true, false] {
-                fs::write(format!("{dir}/{look:?}-{mono}.png"), png(144, &icon::tray(144, look, mono))).unwrap();
+        for look in [Look::Off, Look::Ready, Look::Away] {
+            for (system, mac) in [("mac", true), ("windows", false)] {
+                fs::write(format!("{dir}/{look:?}-{system}.png"), png(144, &icon::tray(144, look, mac))).unwrap();
             }
         }
     }

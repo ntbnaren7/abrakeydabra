@@ -1,0 +1,60 @@
+/* The pretend desktops around the panel. None of this goes into the app. */
+* { box-sizing: border-box; }
+:root { color-scheme: light; --page: #fff; --text: #17171a; --mute: #5d5d66; --pick: #ebebef; }
+:root.dark { color-scheme: dark; --page: #0e0e10; --text: #f4f4f6; --mute: #a8a8b2; --pick: #2a2a2f; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--page); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+#bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; }
+h1 { font-size: 15px; font-weight: 650; margin: 0; }
+#situations { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; min-width: 0; }
+#bar button { font: inherit; color: var(--mute); background: none; border: 0; border-radius: 7px; padding: 7px 10px; cursor: pointer; white-space: nowrap; }
+#bar button:hover { color: var(--text); }
+#bar button[aria-pressed=true] { background: var(--pick); color: var(--text); font-weight: 550; }
+#bar button:focus-visible, .icon:focus-visible { outline: 2px solid #3d5cff; outline-offset: 1px; }
+.pick { display: flex; }
+
+main { flex: 1; min-height: 540px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0 10px 10px; }
+main[data-show=mac], main[data-show=windows] { grid-template-columns: minmax(0, 1fr); }
+main[data-show=mac] #windows, main[data-show=windows] #mac { display: none; }
+@media (max-width: 1240px) { #situations { order: 1; flex-basis: 100%; } .pick:first-of-type { margin-left: auto; } }
+@media (max-width: 760px) {
+  main[data-show=both] { grid-template-columns: minmax(0, 1fr); }
+  .desk { min-height: 600px; }
+}
+.desk { position: relative; overflow: hidden; border-radius: 12px; --glass: rgb(255 255 255 / .55); --on: #17171a; }
+.dark .desk { --glass: rgb(20 20 24 / .6); --on: #f4f4f6; }
+.wall { position: absolute; inset: 0; width: 100%; height: 100%; }
+#mac { --w1: #e9e6e4; --w2: #d8d3d3; --w3: #bfbac0; --w4: #97939f; --w5: #fbf6f1; }
+#windows { --w1: #cfe0f6; --w2: #a5c3ee; --w3: #7399de; --w4: #4465b8; }
+.dark #mac { --w1: #1d1d23; --w2: #2a2a32; --w3: #3a3a44; --w4: #15151a; --w5: #c9c7cf; }
+.dark #windows { --w1: #0f1830; --w2: #182a56; --w3: #274586; --w4: #0b1226; }
+.w1 { fill: var(--w1); } .w2 { fill: var(--w2); } .w3 { fill: var(--w3); } .w4 { fill: var(--w4); } .w5 { fill: var(--w5); }
+
+.menubar, .taskbar { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--glass); color: var(--on); font-size: 13px; z-index: 2; }
+.menubar { height: 30px; } .taskbar { inset: auto 0 0; height: 48px; }
+.menus, .apps { display: flex; flex: 1; gap: 16px; min-width: 0; overflow: hidden; }
+.apps { justify-content: center; gap: 10px; }
+.apps i { width: 26px; height: 26px; border-radius: 6px; background: var(--on); opacity: .22; }
+.sys { height: 14px; width: 44px; fill: currentColor; flex: none; }
+time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.icon { width: 34px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; display: grid; place-items: center; cursor: pointer; flex: none; }
+.taskbar .icon { height: 34px; }
+.icon:hover, .icon[aria-expanded=true] { background: rgb(128 128 128 / .3); }
+.icon svg { width: 18px; height: 18px; }
+#mac .icon[data-look=off] > svg { opacity: .4; }
+
+.holder { position: absolute; right: 10px; z-index: 3; box-shadow: 0 0 0 .5px rgb(0 0 0 / .25), 0 18px 50px rgb(0 0 0 / .32); transition: opacity .16s, transform .16s, visibility .16s; }
+#mac .holder { top: 36px; border-radius: 14px; transform-origin: 70% 0; }
+#windows .holder { bottom: 60px; border-radius: 8px; }
+.holder.closed { opacity: 0; visibility: hidden; }
+#mac .holder.closed { transform: scale(.97) translateY(-6px); } #windows .holder.closed { transform: translateY(28px); }
+
+/* Seen when you switch with the panel closed */
+.note { position: absolute; left: 50%; z-index: 4; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); padding: 9px 16px 9px 12px; border-radius: 12px;
+  background: rgb(24 24 29 / .92); color: #fff; font-size: 13px; font-weight: 500; white-space: nowrap; opacity: 0; border: 1px solid rgb(255 255 255 / .14); pointer-events: none; transition: opacity .2s, transform .35s cubic-bezier(.3, 1.4, .5, 1); box-shadow: 0 8px 28px rgb(0 0 0 / .28); }
+#mac .note { top: 46px; transform: translate(-50%, -24px); font-family: -apple-system, system-ui, sans-serif; }
+#windows .note { bottom: 64px; transform: translate(-50%, 24px); border-radius: 8px; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+.desk .note.on { opacity: 1; transform: translate(-50%, 0); }
+.note svg { width: 18px; height: 18px; flex: none; }
+.note span { overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { .holder, .note { transition: none; } }

@@ -1,136 +1,250 @@
 //! Runs the app in the background and reports what it is doing. Knows nothing
-//! about menus or terminals.
+//! about windows or terminals.
 
-use crate::config::{self, Config};
-use crate::platform;
+use crate::config::{self, Config, hex};
+use crate::pairing::Pairing;
+use crate::vault::{self, Owner, Peer};
+use crate::{discovery, platform};
 use abrakeydabra_core::apply::Applier;
 use abrakeydabra_core::keys::Hotkey;
-use abrakeydabra_core::protocol::{Message, VERSION};
-use abrakeydabra_core::router::Router;
-use abrakeydabra_core::secure::{self, Identity, Role};
+use abrakeydabra_core::keys::Usage;
+use abrakeydabra_core::protocol::Os;
+use abrakeydabra_core::router::{LocalMachine, Router};
+use abrakeydabra_core::secure::{self, Identity, PublicKey, Role};
 use abrakeydabra_core::session::{self, Command, Feel, tune};
 use anyhow::{Context, Result, bail};
+use serde::Serialize;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// A pairing code left on screen should not work forever.
-const CODE_LIFETIME: Duration = Duration::from_secs(600);
-
-#[derive(Clone, Debug, PartialEq)]
+/// The panel draws exactly this; `ui/panel.js` explains the names.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Link {
-    NotPaired,
-    /// Paired, and trying to reach that machine. The second part is set when
-    /// waiting will not help, for example a version mismatch.
-    Waiting(String, Option<String>),
-    Connected(String),
-    /// Showing this code until the other machine uses it.
-    ShowingCode(String),
-    Pairing,
+    Nearby,
+    /// The person here clicked "Connect" and must compare the number.
+    Confirm,
+    /// The other computer clicked "Connect"; the person here must decide.
+    Asked,
+    /// Done here, waiting for the other computer.
+    Asking,
+    Waiting,
+    Connected,
 }
 
+#[derive(Clone, Serialize)]
+pub struct Nearby {
+    pub id: String,
+    pub name: String,
+    #[serde(serialize_with = "os_name")]
+    pub os: Os,
+    #[serde(skip)]
+    pub(crate) at: SocketAddr,
+    #[serde(skip)]
+    pub(crate) seen: Instant,
+}
+
+fn os_name<S: serde::Serializer>(os: &Os, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(if *os == Os::Mac { "mac" } else { "windows" })
+}
+
+#[derive(Clone, Serialize)]
 pub struct Status {
     pub link: Link,
+    pub peer: String,
+    /// The paired computer, also while talking to another one.
+    pub known: Option<String>,
+    pub nearby: Vec<Nearby>,
+    /// On both screens while pairing.
+    pub number: String,
+    /// Why waiting for the known computer will not help.
+    pub problem: Option<String>,
+    /// Why the last attempt to pair failed.
+    pub error: Option<String>,
+    /// The last attempt to pair succeeded.
+    pub fresh: bool,
     pub controlling: bool,
     pub controlled: bool,
     /// False until the OS lets us see input.
     pub capturing: bool,
 }
 
-pub enum Event {
-    /// Something in `status()` changed.
-    Changed,
-    /// Pairing ended: the other machine's name, or what went wrong.
-    Paired(Result<String, String>),
-}
-
-pub type Notify = Arc<dyn Fn(Event) + Send + Sync>;
-
-enum Job {
-    /// Stay connected to the paired machine.
-    Connect,
-    ShowCode(String),
-    EnterCode {
-        address: String,
-        code: String,
-    },
-}
+/// Called whenever `status()` may have changed.
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 /// Lets one thread interrupt another that is waiting on the network.
 #[derive(Default)]
-pub struct Cancel {
+pub(crate) struct Cancel {
     cancelled: AtomicBool,
     stream: Mutex<Option<TcpStream>>,
 }
 
 impl Cancel {
-    fn cancel(&self) {
+    pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         if let Some(s) = self.stream.lock().unwrap().take() {
             let _ = s.shutdown(Shutdown::Both); // makes a blocked read return
         }
     }
-    fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
-    }
     /// Register the socket in use, so that `cancel` can close it.
-    fn watch(&self, stream: &TcpStream) -> Result<()> {
-        *self.stream.lock().unwrap() = Some(stream.try_clone()?);
-        if self.is_cancelled() {
+    pub fn watch(&self, stream: &TcpStream) -> Result<()> {
+        let mut slot = self.stream.lock().unwrap();
+        if self.cancelled.load(Ordering::SeqCst) {
             bail!("cancelled");
         }
+        *slot = Some(stream.try_clone()?);
         Ok(())
     }
 }
 
-struct Shared {
+/// Everything the threads tell each other. Never held while calling out.
+pub(crate) struct State {
+    pub config: Config,
+    /// The one computer we trust.
+    pub peer: Option<Peer>,
+    pub connected: Option<String>,
+    pub problem: Option<String>,
+    pub error: Option<String>,
+    pub nearby: Vec<Nearby>,
+    pub pairing: Option<Pairing>,
+    /// The person is looking at the list of computers.
+    pub browsing: bool,
+    /// macOS does not let us use the network.
+    pub blocked: bool,
+    /// The last attempt to pair succeeded.
+    pub fresh: bool,
+    pub quiet_until: Option<Instant>,
+}
+
+impl State {
+    pub fn peer_key(&self) -> Option<PublicKey> {
+        self.peer.as_ref().map(|p| p.key)
+    }
+    pub fn calling(&self) -> Option<&str> {
+        self.pairing.as_ref().and_then(Pairing::calling)
+    }
+    /// While everything works, strangers do not get to pop up questions.
+    pub fn takes_requests(&self) -> bool {
+        (self.browsing || self.connected.is_none()) && self.quiet_until.is_none_or(|t| Instant::now() > t)
+    }
+}
+
+pub(crate) struct Shared {
+    pub identity: Identity,
+    pub owner: Owner,
+    pub name: String,
+    /// The PC connects to the Mac, because opening a connection *out* of
+    /// Windows does not trigger its firewall question.
+    pub dials: bool,
+    /// Both computers are really this one, as in the tests.
+    pub one_machine: bool,
+    pub stopping: AtomicBool,
+    /// Discovery should send a beacon here at once.
+    pub ring: Mutex<Option<SocketAddr>>,
+    state: Mutex<State>,
+    session: Mutex<Arc<Cancel>>,
+    /// Held by the one live session.
+    turn: Mutex<()>,
     router: Arc<Mutex<Router>>,
     injector: Sender<Command>,
-    link: Mutex<Link>,
     capturing: AtomicBool,
     notify: Notify,
 }
 
 impl Shared {
-    fn set_link(&self, link: Link) {
-        *self.link.lock().unwrap() = link;
-        (self.notify)(Event::Changed);
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+    pub fn changed(&self) {
+        (self.notify)();
+    }
+    pub fn end_session(&self) {
+        self.session.lock().unwrap().cancel();
+        self.changed();
+    }
+    fn set_problem(&self, problem: Option<String>) {
+        if self.state().problem != problem {
+            if let Some(p) = &problem {
+                log::warn!("not connected: {p}; retrying");
+            }
+            self.state().problem = problem;
+            self.changed();
+        }
+    }
+}
+
+/// Without input to send there is no reason to hide the pointer here.
+struct HandsOff;
+impl LocalMachine for HandsOff {
+    fn park_pointer(&mut self) {}
+    fn unpark_pointer(&mut self) {}
+    fn is_down(&self, _: Usage) -> bool {
+        false
     }
 }
 
 pub struct Engine {
     shared: Arc<Shared>,
-    jobs: Sender<(Job, Arc<Cancel>)>,
-    current: Mutex<(Arc<Cancel>, Config)>,
     /// Held while running, so a second copy cannot fight over the keyboard.
     _lock: File,
 }
 
 impl Engine {
-    pub fn start(notify: Notify) -> Result<Self> {
+    /// Without `capture` it can pair and be controlled, but not control.
+    pub fn start(owner: Owner, capture: bool, notify: Notify) -> Result<Self> {
         let config = Config::load()?;
-        let identity = config::identity()?;
+        std::fs::create_dir_all(config::dir()?)?;
         let lock = File::create(config::dir()?.join("running.lock"))?;
         if lock.try_lock().is_err() {
             bail!("Abrakeydabra is already running");
         }
+        let (identity, peer) = vault::open(owner)?;
+        // Early versions kept the secret key here.
+        let _ = std::fs::remove_file(config::dir()?.join("identity.key"));
+        // `ABRA_ROLE` allows trying two copies on one machine.
+        let role = config::testing("ABRA_ROLE");
+        let dials = role.as_deref().map_or(cfg!(windows), |r| r == "dial");
 
         let hotkey = Hotkey::parse(&config.hotkey).map_err(anyhow::Error::msg)?;
-        let mut router = Router::new(Box::new(platform::Local::default()), hotkey);
+        let local: Box<dyn LocalMachine> =
+            if capture { Box::new(platform::Local::default()) } else { Box::new(HandsOff) };
+        let mut router = Router::new(local, hotkey);
         let n = notify.clone();
-        router.on_change(move || n(Event::Changed));
+        router.on_change(move || n());
 
         let (injector, commands) = channel();
         let shared = Arc::new(Shared {
+            identity,
+            owner,
+            name: platform::machine_name(),
+            dials,
+            one_machine: role.is_some(),
+            stopping: AtomicBool::new(false),
+            ring: Mutex::new(None),
+            state: Mutex::new(State {
+                config: config.clone(),
+                peer,
+                connected: None,
+                problem: None,
+                error: None,
+                nearby: vec![],
+                pairing: None,
+                browsing: false,
+                blocked: false,
+                fresh: false,
+                quiet_until: None,
+            }),
+            session: Mutex::default(),
+            turn: Mutex::new(()),
             router: Arc::new(Mutex::new(router)),
             injector,
-            link: Mutex::new(Link::NotPaired),
-            capturing: AtomicBool::new(false),
+            capturing: AtomicBool::new(!capture),
             notify,
         });
 
@@ -138,67 +252,142 @@ impl Engine {
             Ok(input) => session::run_injector(Applier::new(input), platform::OS, commands),
             Err(e) => log::error!("cannot create input on this machine: {e:#}"),
         });
+        if capture {
+            let s = shared.clone();
+            thread::spawn(move || keep_capturing(&s));
+        }
         let s = shared.clone();
-        thread::spawn(move || keep_capturing(&s));
-        let (jobs, queue) = channel();
+        thread::spawn(move || {
+            // One question at a time: macOS asks about the network once the
+            // person has dealt with the keyboard.
+            while capture && !s.capturing.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(500));
+            }
+            discovery::run(&s);
+        });
         let s = shared.clone();
-        thread::spawn(move || network(&s, &identity, queue));
+        thread::spawn(move || if dials { keep_dialing(&s) } else { keep_listening(&s) });
 
-        let engine = Engine { shared, jobs, current: Mutex::new((Arc::default(), config.clone())), _lock: lock };
+        let engine = Engine { shared, _lock: lock };
         engine.apply(&config)?;
-        engine.submit(Job::Connect);
         Ok(engine)
     }
 
     pub fn status(&self) -> Status {
         // One lock at a time: the hook may be waiting for the router.
-        let link = self.shared.link.lock().unwrap().clone();
-        let router = self.shared.router.lock().unwrap();
+        let (controlling, controlled) = {
+            let router = self.shared.router.lock().unwrap();
+            (router.is_controlling(), router.is_controlled())
+        };
+        let s = self.shared.state();
+        // A request without a number is not ready to be judged.
+        let pairing = s.pairing.as_ref().filter(|p| !p.asked || !p.number.is_empty());
+        let step = |p: &Pairing| match (p.decided || p.number.is_empty(), p.asked) {
+            (true, _) => Link::Asking,
+            (_, true) => Link::Asked,
+            _ => Link::Confirm,
+        };
+        let (link, peer) = match (pairing, &s.connected) {
+            (Some(p), _) => (step(p), p.name.clone()),
+            (_, Some(name)) => (Link::Connected, name.clone()),
+            _ => match &s.peer {
+                Some(peer) => (Link::Waiting, peer.name.clone()),
+                None => (Link::Nearby, String::new()),
+            },
+        };
+        let blocked = || {
+            (s.blocked && s.nearby.is_empty()).then(|| {
+                "macOS blocks the local network. Allow Abrakeydabra under Privacy & Security, Local Network.".to_owned()
+            })
+        };
         Status {
             link,
-            controlling: router.is_controlling(),
-            controlled: router.is_controlled(),
+            peer,
+            known: s.peer.as_ref().map(|p| p.name.clone()),
+            nearby: s.nearby.clone(),
+            number: pairing.map(|p| p.number.clone()).unwrap_or_default(),
+            problem: s.problem.clone(),
+            error: s.error.clone().or_else(blocked),
+            fresh: s.fresh,
+            controlling,
+            controlled,
             capturing: self.shared.capturing.load(Ordering::SeqCst),
         }
+    }
+
+    /// True on the computer that can connect to an address typed by hand.
+    pub fn dials(&self) -> bool {
+        self.shared.dials
     }
 
     pub fn switch(&self) {
         self.shared.router.lock().unwrap().switch();
     }
 
-    /// Wait for the other machine to enter the returned code.
-    pub fn show_code(&self) -> Result<String> {
-        let code = secure::new_pairing_code()?;
-        self.shared.set_link(Link::ShowingCode(code.clone()));
-        self.submit(Job::ShowCode(code.clone()));
-        Ok(code)
+    /// The list of computers is, or is no longer, on screen.
+    pub fn browse(&self, on: bool) {
+        let mut state = self.shared.state();
+        state.browsing = on;
+        if !on {
+            state.error = None; // read, or no longer of interest
+        }
+        drop(state);
+        self.shared.changed();
     }
 
-    pub fn enter_code(&self, address: String, code: String) {
-        self.shared.set_link(Link::Pairing);
-        self.submit(Job::EnterCode { address, code });
+    /// Ask a computer from `Status::nearby` to pair.
+    pub fn connect(&self, id: &str) {
+        self.shared.connect(id);
+    }
+
+    pub fn connect_address(&self, address: &str) {
+        self.shared.connect_address(address);
+    }
+
+    /// The person here compared the numbers, and agrees or does not.
+    pub fn answer(&self, yes: bool) {
+        if let Some(p) = &self.shared.state().pairing {
+            p.answer(yes);
+        }
     }
 
     pub fn cancel_pairing(&self) {
-        self.submit(Job::Connect);
+        let pairing = self.shared.state().pairing.take();
+        if let Some(p) = pairing {
+            p.cancel();
+        }
+        self.shared.changed();
+    }
+
+    /// Stop trusting the paired computer.
+    pub fn forget(&self) -> Result<()> {
+        {
+            let mut state = self.shared.state();
+            vault::save(self.shared.owner, &self.shared.identity, None)?;
+            state.peer = None;
+            state.problem = None;
+        }
+        log::info!("forgot the paired computer");
+        self.shared.end_session();
+        Ok(())
     }
 
     /// Pick up changed settings. Only reconnects when it has to.
     pub fn reload(&self) -> Result<()> {
         let new = Config::load()?;
         self.apply(&new)?;
-        let old = std::mem::replace(&mut self.current.lock().unwrap().1, new.clone());
-        if (&old.dial, old.port, &old.peer_key) != (&new.dial, new.port, &new.peer_key)
-            && !matches!(*self.shared.link.lock().unwrap(), Link::ShowingCode(_) | Link::Pairing)
-        {
-            self.submit(Job::Connect);
+        let old = std::mem::replace(&mut self.shared.state().config, new.clone());
+        if (&old.dial, old.port) != (&new.dial, new.port) {
+            self.shared.end_session();
         }
         Ok(())
     }
 
     /// Hand everything back before the process ends.
     pub fn stop(&self) {
-        self.current.lock().unwrap().0.cancel();
+        self.shared.stopping.store(true, Ordering::SeqCst);
+        self.cancel_pairing();
+        self.shared.end_session();
         self.shared.router.lock().unwrap().disconnected();
     }
 
@@ -212,13 +401,6 @@ impl Engine {
         }))?;
         Ok(())
     }
-
-    /// Replace whatever the network thread is doing.
-    fn submit(&self, job: Job) {
-        let cancel = Arc::<Cancel>::default();
-        std::mem::replace(&mut self.current.lock().unwrap().0, cancel.clone()).cancel();
-        let _ = self.jobs.send((job, cancel));
-    }
 }
 
 /// On a Mac this fails until the user grants permission, possibly minutes
@@ -228,7 +410,7 @@ fn keep_capturing(shared: &Shared) {
     loop {
         let ready = || {
             shared.capturing.store(true, Ordering::SeqCst);
-            (shared.notify)(Event::Changed);
+            shared.changed();
             log::info!("input capture is on");
         };
         if let Err(e) = platform::capture(shared.router.clone(), ready)
@@ -241,145 +423,129 @@ fn keep_capturing(shared: &Shared) {
     }
 }
 
-/// The only thread that opens connections. One job at a time means pairing and
-/// normal use can never compete for the port.
-fn network(shared: &Shared, identity: &Identity, queue: Receiver<(Job, Arc<Cancel>)>) {
-    while let Ok((job, cancel)) = queue.recv() {
-        let paired = match job {
-            Job::Connect => None,
-            Job::ShowCode(code) => Some(wait_for_pairing(identity, &code, &cancel)),
-            Job::EnterCode { address, code } => Some(pair_with(&address, identity, &code, &cancel)),
+/// The PC's side: keep trying to reach the computer we are paired with.
+fn keep_dialing(shared: &Shared) {
+    let mut failures = 0;
+    while !shared.stopping.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(if failures == 0 { 200 } else { 1000 }));
+        let (peer, address, port) = {
+            let s = shared.state();
+            let Some(peer) = s.peer_key() else { continue };
+            // Addresses change. Where it was heard just now beats where it was
+            // when we paired.
+            let seen = s.nearby.iter().find(|n| n.id == hex(&peer)).map(|n| n.at.ip().to_string());
+            (peer, seen.unwrap_or_else(|| s.config.dial.clone()), s.config.port)
         };
-        if cancel.is_cancelled() {
-            continue; // its replacement is already in the queue
+        if address.is_empty() {
+            continue; // not heard yet
         }
-        if let Some(result) = paired {
-            (shared.notify)(Event::Paired(result.map_err(|e| format!("{e:#}"))));
-        }
-        stay_connected(shared, identity, &cancel);
-    }
-}
-
-fn stay_connected(shared: &Shared, identity: &Identity, cancel: &Cancel) {
-    let config = match Config::load() {
-        Ok(c) => c,
-        Err(e) => return shared.set_link(Link::Waiting("the other computer".into(), Some(format!("{e:#}")))),
-    };
-    let Ok(peer) = config.peer_key() else { return shared.set_link(Link::NotPaired) };
-    let mut last_problem = None;
-    while !cancel.is_cancelled() {
-        shared.set_link(Link::Waiting(config.peer_name.clone(), last_problem.clone()));
-        let was_up = AtomicBool::new(false);
-        let mut reached = false;
-        let result = (|| {
-            let (stream, role) = if config.dial.is_empty() {
-                (accept(&listen(config.port)?, cancel, None)?, Role::Listener)
-            } else {
-                (dial(&config.dial, config.port)?, Role::Dialer)
-            };
-            reached = true;
-            cancel.watch(&stream)?;
-            tune(&stream)?;
-            let (reader, writer) = secure::connect(stream, role, identity, &peer)?;
-            let me = platform::machine_name();
-            session::run(reader, writer, platform::OS, &me, &shared.router, &shared.injector, |name| {
-                was_up.store(true, Ordering::SeqCst);
-                shared.set_link(Link::Connected(name.into()));
-            })
-        })();
-        if cancel.is_cancelled() {
-            return;
-        }
-        if let Err(e) = result {
-            let problem = format!("{e:#}");
-            // Being switched off is normal and needs no explanation. Being
-            // reachable and still failing does.
-            let show = (reached || config.dial.is_empty()) && !was_up.load(Ordering::SeqCst);
-            if last_problem.as_ref() != Some(&problem) {
-                log::warn!("not connected: {problem}; retrying");
+        // Being switched off is normal and needs no explanation. Being
+        // reachable and still failing does, unless it is just the once.
+        match dial(&address, port) {
+            Err(e) => {
+                log::debug!("{e:#}");
+                shared.set_problem(None);
+                failures = 1;
             }
-            last_problem = show.then_some(problem);
-        }
-        thread::sleep(Duration::from_secs(1));
-    }
-}
-
-/// Wait until some machine proves it knows the code, then save it as our peer.
-pub fn wait_for_pairing(identity: &Identity, code: &str, cancel: &Cancel) -> Result<String> {
-    let listener = listen(Config::load()?.port)?;
-    let deadline = Instant::now() + CODE_LIFETIME;
-    loop {
-        let stream = accept(&listener, cancel, Some(deadline))?;
-        match pair_over(stream, Role::Listener, identity, code, cancel) {
-            Ok((name, key)) => return remember(name, key, ""),
-            Err(e) => log::warn!("a pairing attempt failed ({e:#}); still waiting"),
+            Ok(stream) => match hold_session(shared, stream, Role::Dialer, &peer) {
+                Ok(()) => failures = 0,
+                Err(e) => {
+                    failures += 1;
+                    shared.set_problem((failures > 1).then(|| format!("{e:#}")));
+                }
+            },
         }
     }
 }
 
-pub fn pair_with(address: &str, identity: &Identity, code: &str, cancel: &Cancel) -> Result<String> {
-    let address = address.trim();
-    let stream = dial(address, Config::load()?.port)?;
-    let (name, key) =
-        pair_over(stream, Role::Dialer, identity, code, cancel).context("pairing failed; check the code")?;
-    remember(name, key, address)
+/// The Mac's side: strangers who want to pair and the computer we know both
+/// come in through one port.
+fn keep_listening(shared: &Arc<Shared>) {
+    let guests = Arc::new(AtomicUsize::new(0));
+    while !shared.stopping.load(Ordering::SeqCst) {
+        let port = shared.state().config.port;
+        let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
+            Ok(l) => l,
+            Err(e) => {
+                shared.set_problem(Some(format!("Port {port} is not available ({e}).")));
+                thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+        };
+        shared.set_problem(None);
+        let _ = listener.set_nonblocking(true);
+        while shared.state().config.port == port && !shared.stopping.load(Ordering::SeqCst) {
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                Err(e) => {
+                    log::warn!("cannot accept connections: {e}");
+                    break;
+                }
+            };
+            if guests.fetch_add(1, Ordering::SeqCst) >= 8 {
+                guests.fetch_sub(1, Ordering::SeqCst);
+                continue; // hanging up on a crowd
+            }
+            let (shared, guests) = (shared.clone(), guests.clone());
+            thread::spawn(move || {
+                if let Err(e) = welcome(&shared, stream) {
+                    log::info!("turned a connection away: {e:#}");
+                }
+                guests.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+    }
 }
 
-fn remember(name: String, key: [u8; 32], dial: &str) -> Result<String> {
-    let mut config = Config::load()?;
-    config.dial = dial.into();
-    config.peer_key = config::hex(&key);
-    config.peer_name = name.clone();
-    config.save()?;
-    log::info!("paired with {name}");
-    Ok(name)
+fn welcome(shared: &Arc<Shared>, stream: TcpStream) -> Result<()> {
+    stream.set_nonblocking(false)?; // some systems pass the setting on
+    tune(&stream)?;
+    if secure::wants_to_pair(&stream)? {
+        return shared.pair_in(stream);
+    }
+    let peer = shared.state().peer_key().context("not paired with anyone")?;
+    hold_session(shared, stream, Role::Listener, &peer)
 }
 
-fn pair_over(
-    stream: TcpStream,
-    role: Role,
-    identity: &Identity,
-    code: &str,
-    cancel: &Cancel,
-) -> Result<(String, [u8; 32])> {
+/// Runs for as long as the connection lasts. An error means it never worked.
+fn hold_session(shared: &Shared, stream: TcpStream, role: Role, peer: &PublicKey) -> Result<()> {
+    let cancel = Arc::<Cancel>::default();
     cancel.watch(&stream)?;
     tune(&stream)?;
-    let (mut reader, mut writer, key) = secure::pair(stream, role, identity, code)?;
-    writer.write(&[Message::Hello { version: VERSION, os: platform::OS, name: platform::machine_name() }])?;
-    // Reading their first encrypted message is what proves they had the code.
-    match reader.read()? {
-        Message::Hello { name, .. } => Ok((name, key)),
-        _ => bail!("unexpected reply"),
+    let (mut reader, mut writer) = secure::connect(stream, role, &shared.identity, peer)?;
+    let (os, name) = match session::greet(&mut reader, &mut writer, platform::OS, &shared.name) {
+        Ok(them) => them,
+        Err(e) => {
+            log::info!("{e:#}");
+            return Err(e);
+        }
+    };
+    // The newest wins: after a crash, the other computer is back before we
+    // notice that the old connection is dead.
+    std::mem::replace(&mut *shared.session.lock().unwrap(), cancel.clone()).cancel();
+    let _turn = shared.turn.lock().unwrap();
+    if cancel.cancelled.load(Ordering::SeqCst) || shared.state().peer_key() != Some(*peer) {
+        return Ok(());
     }
+    log::info!("connected to {name} ({os:?})");
+    let result = session::run(reader, writer, os, &shared.router, &shared.injector, || {
+        let mut s = shared.state();
+        s.connected = Some(name.clone());
+        s.problem = None;
+        drop(s);
+        shared.changed();
+    });
+    log::info!("disconnected from {name}: {}", result.err().map_or("closed".into(), |e| format!("{e:#}")));
+    shared.state().connected = None;
+    shared.changed();
+    Ok(())
 }
 
-fn listen(port: u16) -> Result<TcpListener> {
-    TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
-        .with_context(|| format!("cannot listen on port {port}; is Abrakeydabra already running?"))
-}
-
-/// Like `TcpListener::accept`, but can be interrupted.
-fn accept(listener: &TcpListener, cancel: &Cancel, deadline: Option<Instant>) -> Result<TcpStream> {
-    listener.set_nonblocking(true)?;
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                stream.set_nonblocking(false)?; // some systems pass the setting on
-                return Ok(stream);
-            }
-            Err(e) if e.kind() == ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(100)),
-            Err(e) => return Err(e.into()),
-        }
-        if cancel.is_cancelled() {
-            bail!("cancelled");
-        }
-        if deadline.is_some_and(|d| Instant::now() > d) {
-            bail!("the code expired before it was used");
-        }
-    }
-}
-
-fn dial(address: &str, port: u16) -> Result<TcpStream> {
+pub(crate) fn dial(address: &str, port: u16) -> Result<TcpStream> {
     let mut found: Vec<SocketAddr> = (address, port)
         .to_socket_addrs()
         .with_context(|| format!("cannot find {address:?} on this network"))?

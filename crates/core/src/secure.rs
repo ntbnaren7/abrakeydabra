@@ -2,20 +2,23 @@
 //! WireGuard). There is no cryptography of our own here, only the choice of
 //! handshake.
 //!
-//! * Pairing, once: `XXpsk3`. Neither side knows the other yet, so both send
-//!   their public key, and a code typed by the user proves nobody sits between.
+//! * Pairing, once: `XX`. Neither side knows the other yet, so both send their
+//!   public key. Both then show the same six digits, and a person comparing them
+//!   proves nobody sits between.
 //! * Every connection after that: `KK`. Both sides already know the key they
 //!   expect, so any other machine fails the handshake.
 
-use crate::protocol::Message;
 use anyhow::{Context, Result, bail};
+use blake2::{Blake2s256, Digest};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use snow::{Builder, HandshakeState, StatelessTransportState};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
 
 const SESSION: &str = "Noise_KK_25519_ChaChaPoly_BLAKE2s";
-const PAIRING: &str = "Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s";
+const PAIRING: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 const TAG: usize = 16;
 /// Far above any real message; stops a bad length from allocating much.
 const MAX_FRAME: usize = 4096;
@@ -46,55 +49,62 @@ pub enum Role {
     Listener,
 }
 
-/// 16 characters from a 32-letter alphabet: 80 random bits. A short 6-digit
-/// code would be guessable offline by someone who recorded the handshake.
-/// The alphabet has no I, L, O or U, so nothing is easily misread.
-const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// Exchange public keys. The result may only be saved after a person has seen
+/// the same number on both screens.
+///
+/// Someone in the middle runs two separate handshakes, which give two numbers,
+/// and would try many keys until both happen to match. Six digits alone would
+/// not stop that. So the number also depends on a random value from each side,
+/// and the dialer must commit to its value before it sees the other one. Nobody
+/// can then steer the result; an attacker has one try, at one in a million.
+/// Bluetooth's "do these numbers match?" works the same way.
+pub fn pair(stream: TcpStream, role: Role, me: &Identity) -> Result<(SecureReader, SecureWriter, PublicKey, String)> {
+    let builder = Builder::new(PAIRING.parse()?).prologue(b"abrakeydabra pair 2")?.local_private_key(&me.private)?;
+    let (mut reader, mut writer, peer, transcript) = finish(stream, role, builder)?;
 
-pub fn new_pairing_code() -> Result<String> {
-    let mut raw = [0u8; 16];
-    getrandom::fill(&mut raw).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
-    let chars: Vec<u8> = raw.iter().map(|b| ALPHABET[(b % 32) as usize]).collect();
-    Ok(chars.chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-"))
-}
-
-/// Stretch the typed code to the 32 bytes Noise wants. Plain padding is fine
-/// because the code itself is random, unlike a human-chosen password.
-fn code_to_psk(code: &str) -> Result<[u8; 32]> {
-    let mut psk = [0u8; 32];
-    let mut n = 0;
-    for c in code.chars().filter(|c| !c.is_whitespace() && *c != '-') {
-        let c = match c.to_ascii_uppercase() {
-            'O' => '0',
-            'I' | 'L' => '1',
-            c => c,
-        };
-        if n == 16 || !ALPHABET.contains(&(c as u8)) || !c.is_ascii() {
-            bail!("that is not a pairing code");
+    let mut mine = [0u8; 32];
+    getrandom::fill(&mut mine).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+    let commit = |value: &[u8; 32]| hash(&[b"commit", &transcript, value]);
+    let (dialer, listener) = match role {
+        Role::Dialer => {
+            writer.write(&[commit(&mine)])?;
+            let theirs: [u8; 32] = reader.read()?;
+            writer.write(&[mine])?;
+            (mine, theirs)
         }
-        psk[n] = c as u8;
-        n += 1;
-    }
-    if n != 16 {
-        bail!("a pairing code has 16 characters, got {n}");
-    }
-    Ok(psk)
+        Role::Listener => {
+            let promise: [u8; 32] = reader.read()?;
+            writer.write(&[mine])?;
+            let theirs: [u8; 32] = reader.read()?;
+            if commit(&theirs) != promise {
+                bail!("the other machine changed its mind about its number");
+            }
+            (theirs, mine)
+        }
+    };
+    let digest = hash(&[b"number", &transcript, &dialer, &listener]);
+    let number = u64::from_be_bytes(digest[..8].try_into()?) % 1_000_000;
+    Ok((reader, writer, peer, format!("{:03} {:03}", number / 1000, number % 1000)))
 }
 
-/// Exchange public keys, authenticated by the code. The result is only safe to
-/// save after the peer's first encrypted message has been read successfully.
-pub fn pair(
-    stream: TcpStream,
-    role: Role,
-    me: &Identity,
-    code: &str,
-) -> Result<(SecureReader, SecureWriter, PublicKey)> {
-    let psk = code_to_psk(code)?;
-    let builder = Builder::new(PAIRING.parse()?)
-        .prologue(b"abrakeydabra pair 1")?
-        .local_private_key(&me.private)?
-        .psk(3, &psk)?;
-    finish(stream, role, builder)
+fn hash(parts: &[&[u8]]) -> [u8; 32] {
+    let mut h = Blake2s256::new();
+    parts.iter().for_each(|p| h.update(p));
+    h.finalize().into()
+}
+
+/// Which handshake is a new caller starting? The first message of `XX` is a
+/// bare 32-byte key; the one of `KK` also carries an authentication tag.
+pub fn wants_to_pair(stream: &TcpStream) -> Result<bool> {
+    let mut len = [0u8; 2];
+    for _ in 0..50 {
+        match stream.peek(&mut len).map_err(explain)? {
+            0 => bail!("closed before saying anything"),
+            1 => std::thread::sleep(std::time::Duration::from_millis(10)),
+            _ => return Ok(u16::from_be_bytes(len) == 32),
+        }
+    }
+    bail!("sent half a message")
 }
 
 pub fn connect(stream: TcpStream, role: Role, me: &Identity, peer: &PublicKey) -> Result<(SecureReader, SecureWriter)> {
@@ -102,11 +112,16 @@ pub fn connect(stream: TcpStream, role: Role, me: &Identity, peer: &PublicKey) -
         .prologue(b"abrakeydabra session 1")?
         .local_private_key(&me.private)?
         .remote_public_key(peer)?;
-    let (r, w, _) = finish(stream, role, builder)?;
+    let (r, w, ..) = finish(stream, role, builder)?;
     Ok((r, w))
 }
 
-fn finish(mut stream: TcpStream, role: Role, builder: Builder) -> Result<(SecureReader, SecureWriter, PublicKey)> {
+/// The last part of the result identifies this one handshake.
+fn finish(
+    mut stream: TcpStream,
+    role: Role,
+    builder: Builder,
+) -> Result<(SecureReader, SecureWriter, PublicKey, Vec<u8>)> {
     let mut hs: HandshakeState = match role {
         Role::Dialer => builder.build_initiator()?,
         Role::Listener => builder.build_responder()?,
@@ -122,11 +137,12 @@ fn finish(mut stream: TcpStream, role: Role, builder: Builder) -> Result<(Secure
         }
     }
     let peer = key(hs.get_remote_static().context("peer sent no key")?)?;
+    let transcript = hs.get_handshake_hash().to_vec();
     // "Stateless" lets the reading and writing threads share the keys without
     // a lock; each keeps its own message counter.
     let state = Arc::new(hs.into_stateless_transport_mode()?);
     let reader = SecureReader { stream: stream.try_clone()?, state: state.clone(), nonce: 0 };
-    Ok((reader, SecureWriter { stream, state, nonce: 0 }, peer))
+    Ok((reader, SecureWriter { stream, state, nonce: 0 }, peer, transcript))
 }
 
 pub struct SecureReader {
@@ -136,7 +152,7 @@ pub struct SecureReader {
 }
 
 impl SecureReader {
-    pub fn read(&mut self) -> Result<Message> {
+    pub fn read<T: DeserializeOwned>(&mut self) -> Result<T> {
         let frame = read_frame(&mut self.stream)?;
         let mut plain = vec![0u8; frame.len()];
         // The counter is part of the encryption, so a replayed, reordered or
@@ -159,7 +175,7 @@ pub struct SecureWriter {
 
 impl SecureWriter {
     /// Several messages go out in one system call, so usually one packet.
-    pub fn write(&mut self, messages: &[Message]) -> Result<()> {
+    pub fn write<T: Serialize>(&mut self, messages: &[T]) -> Result<()> {
         let mut out = Vec::new();
         for msg in messages {
             let plain = postcard::to_stdvec(msg)?;
@@ -213,6 +229,7 @@ fn explain(e: std::io::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::Message;
     use std::net::TcpListener;
     use std::thread;
     use std::time::Duration;
@@ -228,38 +245,48 @@ mod tests {
     }
 
     #[test]
-    fn pairs_with_the_right_code() {
+    fn both_sides_show_the_same_number() {
         let (a, b) = sockets();
         let (ida, idb) = (Identity::generate().unwrap(), Identity::generate().unwrap());
         let (puba, pubb) = (ida.public, idb.public);
-        let code = new_pairing_code().unwrap();
-        // Typed sloppily: lower case, no dashes.
-        let typed = code.replace('-', " ").to_lowercase();
         let t = thread::spawn(move || {
-            let (mut r, mut w, peer) = pair(b, Role::Listener, &idb, &code).unwrap();
-            assert_eq!(r.read().unwrap(), Message::Enter);
-            w.write(&[Message::Leave, Message::Ping(7)]).unwrap();
-            peer
+            assert!(wants_to_pair(&b).unwrap());
+            let (mut r, _w, peer, number) = pair(b, Role::Listener, &idb).unwrap();
+            assert_eq!(r.read::<Message>().unwrap(), Message::Ping(7));
+            (peer, number)
         });
-        let (mut r, mut w, peer) = pair(a, Role::Dialer, &ida, &typed).unwrap();
-        w.write(&[Message::Enter]).unwrap();
-        assert_eq!(r.read().unwrap(), Message::Leave);
-        assert_eq!(r.read().unwrap(), Message::Ping(7));
+        let (_r, mut w, peer, number) = pair(a, Role::Dialer, &ida).unwrap();
+        w.write(&[Message::Ping(7)]).unwrap();
         assert_eq!(peer, pubb);
-        assert_eq!(t.join().unwrap(), puba);
+        assert_eq!(t.join().unwrap(), (puba, number.clone()));
+        assert_eq!((number.len(), &number[3..4]), (7, " "));
+    }
+
+    /// Someone relaying between two people who want to pair must hold two
+    /// separate conversations, and the numbers give it away.
+    #[test]
+    fn a_middleman_makes_the_numbers_differ() {
+        let ((a, a2), (b2, b)) = (sockets(), sockets());
+        let end = |s, role| thread::spawn(move || pair(s, role, &Identity::generate().unwrap()).unwrap().3);
+        let ends = [end(a, Role::Dialer), end(a2, Role::Listener), end(b2, Role::Dialer), end(b, Role::Listener)];
+        let numbers = ends.map(|t| t.join().unwrap());
+        assert_eq!(numbers[0], numbers[1]);
+        assert_eq!(numbers[2], numbers[3]);
+        assert_ne!(numbers[0], numbers[3]);
     }
 
     #[test]
-    fn wrong_code_is_rejected_by_both() {
+    fn nobody_can_swap_their_number_afterwards() {
         let (a, b) = sockets();
-        let t = thread::spawn(move || {
-            pair(b, Role::Listener, &Identity::generate().unwrap(), &new_pairing_code().unwrap()).map(|_| ())
-        });
-        let dialer = pair(a, Role::Dialer, &Identity::generate().unwrap(), &new_pairing_code().unwrap());
-        // The dialer sends last, so it learns of the failure on its first read.
-        let dialer = dialer.and_then(|(mut r, _, _)| r.read());
+        let t = thread::spawn(move || pair(b, Role::Listener, &Identity::generate().unwrap()).map(|_| ()));
+        let me = Identity::generate().unwrap();
+        let builder = Builder::new(PAIRING.parse().unwrap()).prologue(b"abrakeydabra pair 2").unwrap();
+        let builder = builder.local_private_key(&me.private).unwrap();
+        let (mut r, mut w, ..) = finish(a, Role::Dialer, builder).unwrap();
+        w.write(&[[1u8; 32]]).unwrap(); // a promise
+        let _: [u8; 32] = r.read().unwrap();
+        w.write(&[[2u8; 32]]).unwrap(); // something else
         assert!(t.join().unwrap().is_err());
-        assert!(dialer.is_err());
     }
 
     #[test]
@@ -268,17 +295,12 @@ mod tests {
         let (me, friend, stranger) =
             (Identity::generate().unwrap(), Identity::generate().unwrap(), Identity::generate().unwrap());
         let my_public = me.public;
-        let t = thread::spawn(move || connect(b, Role::Listener, &me, &friend.public).map(|_| ()));
+        let t = thread::spawn(move || {
+            assert!(!wants_to_pair(&b).unwrap());
+            connect(b, Role::Listener, &me, &friend.public).map(|_| ())
+        });
         let theirs = connect(a, Role::Dialer, &stranger, &my_public);
         assert!(t.join().unwrap().is_err());
         assert!(theirs.is_err());
-    }
-
-    #[test]
-    fn bad_codes() {
-        assert!(code_to_psk("1234").is_err());
-        assert!(code_to_psk("0123-4567-89AB-CDE!").is_err());
-        assert!(code_to_psk("0123-4567-89AB-CDEÉ").is_err());
-        assert_eq!(code_to_psk("oil3-4567-89AB-CDEF").unwrap(), code_to_psk("0113456789ABCDEF").unwrap());
     }
 }
