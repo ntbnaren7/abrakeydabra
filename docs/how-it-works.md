@@ -26,7 +26,7 @@ systems let a program stand in that path, see each event, and drop it.
 |---|---|---|
 | Mechanism | `CGEventTap` | `SetWindowsHookEx` with `WH_KEYBOARD_LL` and `WH_MOUSE_LL` |
 | To drop an event | return "drop" | return non-zero |
-| Permission | Accessibility, Input Monitoring | none |
+| Permission | Accessibility | none |
 | If you are slow | the tap is paused | the hook is skipped, then removed |
 
 **The hook must be fast.** The whole computer's input waits for our answer. So
@@ -250,6 +250,19 @@ key and movement but no longer accepts the answers, so nothing arrives anywhere.
 version switched its event tap on again each time macOS paused it, and that froze a whole
 Mac. Now the app ends at once and starts again without the tap. macOS announces such
 changes to all programs, so this takes a moment and not a timeout.
+
+**One permission, and one that can spoil it.** Accessibility lets the app watch and hold
+back all input, keys included. But if the app is also in the list of Input Monitoring and
+switched off there, macOS still gives it an event tap, reports no error, and leaves out the
+key presses. Everything seems to work until you press the hotkey. Just asking for Input
+Monitoring makes such an entry, so the app does not ask. It looks at which events its tap
+really gets, names the switch that is off, and until then does not let you switch away,
+because the hotkey could not bring you back.
+
+**A key has only its own marks.** macOS marks arrows and F keys with "fn". An event made by
+a program starts out with the flags the key before it left behind, so an F after an arrow
+became fn+F, which means full screen. The marks now come from a table, and a test compares
+that with what macOS says about each key.
 
 **Permissions and signatures.** macOS ties the Accessibility permission to an
 app's signature, and the keychain does the same with our entry. Without a paid

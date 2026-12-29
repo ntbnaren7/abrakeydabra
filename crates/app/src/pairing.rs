@@ -39,6 +39,8 @@ pub(crate) struct Pairing {
     pub number: String,
     /// The other computer started this.
     pub asked: bool,
+    /// We started this. Both are true when two people click at the same time.
+    pub asking: bool,
     /// The person here has compared the numbers and agreed.
     pub decided: bool,
     tell: Option<Sender<Say>>,
@@ -74,6 +76,7 @@ impl Shared {
             name,
             number: String::new(),
             asked,
+            asking: !asked,
             decided: false,
             tell: None,
             cancel: cancel.clone(),
@@ -233,6 +236,7 @@ impl Shared {
             p.name = name.clone();
             p.number = number.clone();
             p.asked = they_ask;
+            p.asking = asking;
             p.tell = Some(tell.clone());
         })?;
         log::info!("pairing with {name}");

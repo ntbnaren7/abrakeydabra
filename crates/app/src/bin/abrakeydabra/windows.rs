@@ -289,7 +289,7 @@ pub fn set_start_at_login(on: bool) -> Result<()> {
 }
 
 /// Windows needs no permission for this.
-pub fn open_permissions() {}
+pub fn open_permissions(_: Option<&str>) {}
 
 /// Opens a web page in the browser.
 pub fn open_page(url: &str) -> Result<()> {

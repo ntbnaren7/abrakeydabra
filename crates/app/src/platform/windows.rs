@@ -26,6 +26,11 @@ pub fn machine_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "windows-pc".into())
 }
 
+/// Windows asks for none.
+pub fn missing_permission() -> Option<&'static str> {
+    None
+}
+
 pub fn prepare() -> Result<()> {
     // Otherwise Windows reports made-up coordinates on scaled displays.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
