@@ -64,6 +64,8 @@ pub fn finish(window: &Window) {
 /// `tao` cannot show a window that way, so all showing and hiding is done here.
 pub fn show(window: &Window, focus: bool) {
     unsafe {
+        // Forget the click on the icon. See `clicked_elsewhere`.
+        GetAsyncKeyState(VK_LBUTTON as i32);
         if focus {
             ShowWindow(native(window), SW_SHOW);
             SetForegroundWindow(native(window));
@@ -88,7 +90,8 @@ pub fn in_front(window: &Window) -> bool {
     unsafe { GetForegroundWindow() == native(window) }
 }
 
-/// Was there a click since we last asked, outside this window?
+/// Was there a click since we last asked, outside this window? Opening it asks
+/// too, or the click on the icon would close what it opened.
 pub fn clicked_elsewhere(window: &Window) -> bool {
     let (mut at, mut r) = (POINT { x: 0, y: 0 }, RECT { left: 0, top: 0, right: 0, bottom: 0 });
     let clicked = unsafe {

@@ -17,6 +17,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::process::Command;
 use std::thread::LocalKey;
+use std::time::Instant;
 use tao::event_loop::EventLoop;
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS, WindowExtMacOS};
 use tao::window::{Window, WindowBuilder};
@@ -75,6 +76,7 @@ thread_local! {
     /// by the next one does not still hide the window at its end.
     static TURN: Cell<u64> = const { Cell::new(0) };
     static NOTE_TURN: Cell<u64> = const { Cell::new(0) };
+    static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 fn next_turn(of: &'static LocalKey<Cell<u64>>) -> u64 {
@@ -122,6 +124,7 @@ pub fn show(window: &Window, focus: bool) {
     let app = NSApplication::sharedApplication(main);
     app.unhideWithoutActivation();
     let window = native(window).retain();
+    SHOWN.set(Some(Instant::now()));
     next_turn(&TURN);
     if !window.isVisible() {
         window.setAlphaValue(0.0);
@@ -162,7 +165,8 @@ pub fn in_front(window: &Window) -> bool {
     native(window).isKeyWindow()
 }
 
-/// Was there a click just now, outside this window?
+/// Was there a click just now, outside this window? Only a click after it
+/// appeared counts, or the one on the icon would close what it opened.
 pub fn clicked_elsewhere(window: &Window) -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
@@ -173,7 +177,8 @@ pub fn clicked_elsewhere(window: &Window) -> bool {
     let (at, frame) = (NSEvent::mouseLocation(), native(window).frame());
     let (x, y) = (at.x - frame.origin.x, at.y - frame.origin.y);
     let inside = x >= 0.0 && y >= 0.0 && x < frame.size.width && y < frame.size.height;
-    !inside && unsafe { CGEventSourceSecondsSinceLastEventType(SESSION, LEFT_DOWN) } < 0.2
+    let shown = SHOWN.get().map_or(0.0, |t| t.elapsed().as_secs_f64());
+    !inside && unsafe { CGEventSourceSecondsSinceLastEventType(SESSION, LEFT_DOWN) } < shown.min(0.2)
 }
 
 /// The small window that says who is in control.
