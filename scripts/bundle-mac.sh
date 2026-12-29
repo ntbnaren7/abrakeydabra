@@ -33,6 +33,6 @@ PLIST
 # "-" is a signature without an identity. macOS then ties the Accessibility
 # permission and the keychain entry to this exact build, so after a rebuild the
 # permission must be granted again and the computers paired again.
-# Set SIGN_ID to a Developer ID certificate to avoid that.
+# Set SIGN_ID to a certificate of your own to keep the permission, or to a Developer ID to keep both.
 codesign --force --options runtime --sign "${SIGN_ID:--}" "$app"
 echo "built $app"

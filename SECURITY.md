@@ -28,7 +28,7 @@ Anything that breaks one of these is a security problem:
 - Programs with administrator rights can get around all of this, on both systems.
 - Someone on your network can see that the app is running and the computer's name while
   it is looking for the other one, and can disturb the connection.
-- The downloads are not signed by Apple or Microsoft-approved certificates, so your
+- The downloads are not signed with certificates that Apple or Microsoft approve, so your
   computer cannot check who made them. Only download from this repository, or build it
   yourself.
 
